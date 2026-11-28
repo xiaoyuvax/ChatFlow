@@ -377,6 +377,7 @@ namespace ChatFlow
                 ApplyCodeBlockFolding(box, text, collapseByDefault: false);
                 ApplyBlockquoteFolding(box, text);
                 ApplyBraceBlockFolding(box, text); // 工具输出里的裸 JSON 默认折叠（省空间）
+                if (CollapseCodeBlocksByDefault) CollapseAllMarkedFences(box, text);   // 冷加载历史：长代码块再收一层
             }
             catch
             {
@@ -439,7 +440,7 @@ namespace ChatFlow
         // ============ 折叠 ============
 
         /// <summary>代码块默认折叠的最小内容行数：太短的块不折（折了只剩一行没意义）。</summary>
-        internal const int MinCodeBlockContentLinesToCollapse = 3;
+        public const int MinCodeBlockContentLinesToCollapse = 3;
 
         /// <summary>思考区围栏内容按 info 语言用 FCTB 内置高亮着色（围栏行底色已由 FenceRegex 铺）。
         /// 默认展开：折叠标记由 ApplyCodeBlockFolding 统一加，这里不收起。</summary>
@@ -480,13 +481,16 @@ namespace ChatFlow
                 // 起点已被别的块占用（嵌套）：不再叠一层标记，避免折叠区间互相吞
                 if (startLine < box.LinesCount && !string.IsNullOrEmpty(box[startLine].FoldingStartMarker)) continue;
                 MarkFold(box, startLine, endLine);
-                if (!collapseByDefault) continue;
+                if (!collapseByDefault && !CollapseCodeBlocksByDefault) continue;
                 string span = text[matches[i].Index..(matches[i + 1].Index + matches[i + 1].Length)];
                 if (HasLanguageBracket(span)) continue;   // 提示词括号段：留折叠标记但不自动收起
                 if (endLine - startLine - 1 >= MinCodeBlockContentLinesToCollapse)
                     TryCollapse(box, startLine);
             }
         }
+
+        /// <summary>冷加载轮次（打开历史会话）：正文里的围栏代码块不管长短一律默认收起，降低历史渲染量。</summary>
+        public static bool CollapseCodeBlocksByDefault = false;
 
         /// <summary>连续 &gt; 引用块：留可手动折叠的标记，默认展开。</summary>
         private static void ApplyBlockquoteFolding(RowTextBox box, string text)
@@ -503,6 +507,21 @@ namespace ChatFlow
                    || text.Contains(":zh]", StringComparison.OrdinalIgnoreCase)
                    || text.Contains("[en:", StringComparison.OrdinalIgnoreCase)
                    || text.Contains(":en]", StringComparison.OrdinalIgnoreCase));
+
+        /// <summary>把已标记的围栏代码块逐个收起（冷加载历史用：思维区里通常不折叠围栏，历史里补收长块）。</summary>
+        private static void CollapseAllMarkedFences(RowTextBox box, string text)
+        {
+            var matches = FenceRegex.Matches(text);
+            for (int i = 0; i + 1 < matches.Count; i += 2)
+            {
+                int startLine = LineIndexOf(text, matches[i].Index);
+                int endLine = LineIndexOf(text, matches[i + 1].Index);
+                if (startLine >= box.LinesCount || endLine >= box.LinesCount) continue;
+                if (string.IsNullOrEmpty(box[startLine].FoldingStartMarker)) continue;
+                if (endLine - startLine - 1 >= MinCodeBlockContentLinesToCollapse)
+                    TryCollapse(box, startLine);
+            }
+        }
 
         // ============ 提示词块：一眼看出「这段是提示词」，但不刺眼 ============
 

@@ -499,6 +499,10 @@ namespace ChatFlow
                     if (box.Language != language) box.Language = language; // setter 内部重建样式并整段重算
                     box.Text = content;
                     box.NeedRecalc(true, true);
+                    // 冷加载历史：markdown 正文里的代码块也默认收起（正文块走 markdown 渲染，不经 ApplyBody 的折叠路径）
+                    if (ChatTextStyler.CollapseCodeBlocksByDefault
+                        && content.Split('\n').Length > ChatTextStyler.MinCodeBlockContentLinesToCollapse)
+                        box.CollapseFoldingBlock(0);
                 }
                 else
                 {

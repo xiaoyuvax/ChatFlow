@@ -100,6 +100,10 @@ namespace ChatFlow
         [JsonIgnore]
         public bool? ThinkingExpanded { get; set; }
 
+        /// <summary>冷加载的历史轮次（本次启动前活跃的会话在打开时载入）：折叠区一律默认收起，降低历史渲染量。不落盘。</summary>
+        [JsonIgnore]
+        public bool ColdLoad { get; set; }
+
         /// <summary>流式进行中（true：正文为空时 UI 显示「思考中……」占位）。</summary>
         [JsonIgnore]
         public bool Streaming { get; set; }

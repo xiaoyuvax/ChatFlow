@@ -1430,6 +1430,15 @@ namespace ChatFlow
                         if (item.Kind == ChatFlowItemKind.Assistant && !autoScrollToEnd
                             && !thinkingTouched.Contains((item.Turn, item.Phase)))
                             item.ForceThinkingCollapsed = true;
+                        if (ColdLoadMode)
+                        {
+                            // 冷加载历史：还没点开过的折叠区一律收起（与向上回溯同一口径，但不限方向）
+                            if (item.Kind == ChatFlowItemKind.Assistant
+                                && !thinkingTouched.Contains((item.Turn, item.Phase)))
+                                item.ForceThinkingCollapsed = true;
+                            ChatTextStyler.CollapseCodeBlocksByDefault = true;
+                        }
+                        else ChatTextStyler.CollapseCodeBlocksByDefault = false;
                         row = AcquireRow();
                         int measured = row.Bind(item, chatFont, rowWidth);
                         measuredItems.Add(item);   // 真实渲染量过了，后续校正不必再重测
@@ -1852,6 +1861,10 @@ namespace ChatFlow
         /// <summary>是否还有展开着的思维链区域（右键「折叠所有」的可用条件）。</summary>
         internal bool HasExpandedThinking
             => items.Any(i => i.Kind == ChatFlowItemKind.Assistant && i.ThinkingText != null && i.ThinkingExpanded);
+
+        /// <summary>冷加载历史（打开灰图标的历史会话）时由宿主打开：折叠区与代码块一律默认收起，降低历史渲染量。
+        /// 只影响还没建出来的行；会话活跃（发消息/切回运行）后宿主关掉它，新内容照常按默认策略展开。</summary>
+        public bool ColdLoadMode { get; set; }
 
         /// <summary>折叠所有思维链区域（含分段）：逐段记成用户收起，再整表重排。</summary>
         internal void CollapseAllThinking()
@@ -2446,8 +2459,11 @@ public sealed class ChatLinkClickedEventArgs : EventArgs
         /// 整轮的 ThinkingExpanded 又是回答折叠区的默认值，共用一个开关会让点开提示连带展开整轮思考区）。</summary>
         private const int NoticePhaseKey = int.MinValue;
 
-        /// <summary>没交互过的默认值：宿主的设置优先；没设时有时间线（思维与工具交替）就展开，纯推理仍折叠。</summary>
-        private bool DefaultThinkingExpanded => Turn.ThinkingExpanded ?? !string.IsNullOrEmpty(Turn.TimelineText);
+        /// <summary>没交互过的默认值：冷加载的历史轮次一律收起（降低打开历史时的渲染量）；
+        /// 否则宿主的设置优先；没设时有时间线（思维与工具交替）就展开，纯推理仍折叠。</summary>
+        private bool DefaultThinkingExpanded
+            => Turn.ColdLoad ? false
+            : Turn.ThinkingExpanded ?? !string.IsNullOrEmpty(Turn.TimelineText);
 
         /// <summary>切换思考区展开状态（重排由调用方触发）。</summary>
         public void ToggleThinking()
