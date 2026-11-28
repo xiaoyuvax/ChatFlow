@@ -17,7 +17,7 @@ namespace ChatFlow
     {
         // ============ 样式（按当前主题重建；FCTB 渲染期只读。Style 为抽象类，实际用 TextStyle） ============
         private static Style CodeBlockStyle, PathStyle, ToolCallStyle, ToolOkStyle, ToolFailStyle, ToolOutputStyle,
-            AttachmentStyle, ReasoningMarkStyle, PromptBlockStyle, ResMarkStyle, FailureStyle;
+            AttachmentStyle, ReasoningMarkStyle, PromptBlockStyle, ResMarkStyle, FailureStyle, NoticeStyle;
 
         private static int _paletteStamp = int.MinValue;
 
@@ -34,7 +34,8 @@ namespace ChatFlow
                 PathStyle = new TextStyle(Brushes.Teal, null, FontStyle.Regular);
                 ToolCallStyle = new TextStyle(Brushes.DarkGoldenrod, null, FontStyle.Bold);
                 ToolOkStyle = new TextStyle(Brushes.SeaGreen, null, FontStyle.Bold);
-                ToolFailStyle = new TextStyle(Brushes.Firebrick, null, FontStyle.Bold);
+                // 「失败」标记与失败轮前缀同色（深红）：工具行/状态行里两类失败一个口径
+                ToolFailStyle = new TextStyle(new SolidBrush(FailureFore), null, FontStyle.Bold);
                 ToolOutputStyle = new TextStyle(Brushes.Gray, null, FontStyle.Regular);
                 AttachmentStyle = new TextStyle(Brushes.SteelBlue, null, FontStyle.Bold);
                 ReasoningMarkStyle = new TextStyle(Brushes.Gray, null, FontStyle.Italic);
@@ -50,7 +51,7 @@ namespace ChatFlow
                 PathStyle = new TextStyle(B(Color.FromArgb(0x6F, 0xCF, 0xCF)), null, FontStyle.Regular);
                 ToolCallStyle = new TextStyle(B(Color.FromArgb(0xE7, 0xC4, 0x6A)), null, FontStyle.Bold);
                 ToolOkStyle = new TextStyle(B(Color.FromArgb(0x7F, 0xDB, 0x9A)), null, FontStyle.Bold);
-                ToolFailStyle = new TextStyle(B(Color.FromArgb(0xF0, 0x8A, 0x7A)), null, FontStyle.Bold);
+                ToolFailStyle = new TextStyle(B(FailureFore), null, FontStyle.Bold);
                 ToolOutputStyle = new TextStyle(B(p.ForeDim), null, FontStyle.Regular);
                 AttachmentStyle = new TextStyle(B(p.Accent), null, FontStyle.Bold);
                 ReasoningMarkStyle = new TextStyle(B(p.ForeDim), null, FontStyle.Italic);
@@ -61,7 +62,41 @@ namespace ChatFlow
             }
             // 失败轮正文前缀：深色主题下深红看不清，跟着主题提亮一档
             FailureStyle = new TextStyle(new SolidBrush(FailureFore), null, FontStyle.Bold);
+            // 宿主声明（预算/上限、空正文/拦截、停止/中断、压缩进度）的首句：强调色加粗
+            NoticeStyle = new TextStyle(new SolidBrush(NoticeFore), null, FontStyle.Bold);
         }
+
+        /// <summary>宿主声明类正文（失败原因、护栏收尾、预算/上限、空正文/拦截、停止/中断、压缩进度）
+        /// 的统一强调字色，与模型正文区分；改色只改这里（暂用原「执行失败：」后半段的字色）。</summary>
+        public static Color NoticeFore
+            => ChatTheme.Current is { } p ? p.ChatThinkingFore : Color.FromArgb(0x5F, 0x6E, 0x7E);
+
+        /// <summary>护栏柔性收尾正文的前缀（与 OpenLoop.Core.Messages.ServerNotice.GuardStopped 同一口径）。</summary>
+        private const string GuardPrefix = "（本轮提前收尾）";
+
+        /// <summary>首句声明用强调色的宿主文案（均锚定在正文开头）：预算/上限、空正文/拦截、停止/中断、压缩进度。</summary>
+        private static readonly Regex[] NoticeHeadRegexes =
+        [
+            // 「已达单次任务步数上限（120 步，已自动追加 1 次）。」
+            new(@"^已达单次任务[^（\n]*（[^）\n]*）。?", RegexOptions.Compiled),
+            // 壳侧空正文/拦截：「（模型没有返回正文。）」「（上游以内容策略拦截了本次回答，未返回正文。）」
+            new(@"^（(?:模型没有返回正文|上游以内容策略拦截了本次回答|模型只返回了安全判定)[^）\n]*）", RegexOptions.Compiled),
+            // Core 侧空正文/拦截：「模型这次没有返回正文。」「模型这次被安全策略拦下了（没有返回正文）。」
+            new(@"^模型这次(?:没有返回正文|被安全策略拦下了)[^\n]*?(?:。|$)", RegexOptions.Compiled),
+            // 停止/中断：「（已停止）」「（进程中断，这一轮没有跑完…）」「（本轮没有产出正文…）」
+            new(@"^（(?:已停止|进程中断|本轮没有产出正文)[^）\n]*）", RegexOptions.Compiled),
+            // 宿主行（压缩上下文）：整行都是壳写的声明（进度、失败、未压缩、已完成）
+            new(@"^正在压缩上下文…（最长约 2 分钟）", RegexOptions.Compiled),
+            new(@"^(?:压缩失败|未压缩|已压缩上下文)：[^\n]*", RegexOptions.Compiled),
+        ];
+
+        /// <summary>正文首句是否属于宿主声明类（<see cref="NoticeHeadRegexes"/>）。</summary>
+        public static bool HasNoticeHead(string text)
+            => !string.IsNullOrEmpty(text) && NoticeHeadRegexes.Any(r => r.IsMatch(text));
+
+        /// <summary>护栏「柔性收尾」正文：整段用强调色，与模型正文区分。</summary>
+        public static bool IsGuardStop(string text)
+            => text != null && text.TrimStart().StartsWith(GuardPrefix, StringComparison.Ordinal);
 
         /// <summary>失败轮前缀字色（调色板给了就用调色板的，否则浅色主题用深红）。</summary>
         private static Color FailureFore
@@ -97,7 +132,7 @@ namespace ChatFlow
         [
             CodeBlockStyle, PathStyle,
             ToolCallStyle, ToolOkStyle, ToolFailStyle, ToolOutputStyle, AttachmentStyle, ReasoningMarkStyle,
-            PromptBlockStyle, ResMarkStyle, FailureStyle
+            PromptBlockStyle, ResMarkStyle, FailureStyle, NoticeStyle
         ];
 
         // ============ 正则（^ 锚点配 Multiline：逐行生效） ============
@@ -286,6 +321,8 @@ namespace ChatFlow
                 ApplyBraceBlockFolding(box, text); // 无围栏的多行 JSON（正文里也可能出现）
                 // 失败说明（宿主拼的「执行失败：…」）：前缀深红加粗，其余字色由行控件弱化
                 if (IsFailure(text)) range.SetStyle(FailureStyle, FailureStartRegex);
+                // 宿主声明（预算/上限、空正文/拦截、停止/中断、压缩进度）的首句：强调色加粗
+                foreach (var regex in NoticeHeadRegexes) range.SetStyle(NoticeStyle, regex);
             }
             catch
             {
@@ -345,6 +382,43 @@ namespace ChatFlow
             {
                 // 样式失败不影响文本内容显示
             }
+        }
+
+        /// <summary>markdown 正文块里的宿主声明首句：强调色加粗。
+        /// 只在渲染文本开头与原文一致时动（markdown 会改写标记，错位宁可不动）。</summary>
+        internal static void ApplyNoticeHead(RichTextBox box, string source)
+        {
+            if (box == null || string.IsNullOrEmpty(source)) return;
+            foreach (var regex in NoticeHeadRegexes)
+            {
+                var match = regex.Match(source);
+                if (!match.Success) continue;
+                int length = match.Length;
+                if (box.TextLength < length
+                    || !string.Equals(box.Text.Substring(0, length), match.Value, StringComparison.Ordinal))
+                    return;
+                int selStart = box.SelectionStart, selLength = box.SelectionLength;
+                box.Select(0, length);
+                box.SelectionColor = NoticeFore;
+                box.SelectionFont = NoticeBoldFont(box.Font);
+                box.Select(selStart, selLength);
+                return;
+            }
+        }
+
+        private static Font _noticeFont;
+        private static string _noticeFontKey;
+
+        /// <summary>加粗字体缓存（RichTextBox 的 SelectionFont 需要可复用实例，避免每次渲染都新建 Font）。</summary>
+        private static Font NoticeBoldFont(Font font)
+        {
+            string key = font.Name + "|" + font.SizeInPoints.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)
+                         + "|" + font.Style;
+            if (_noticeFont != null && _noticeFontKey == key) return _noticeFont;
+            _noticeFont?.Dispose();
+            _noticeFont = new Font(font, FontStyle.Bold);
+            _noticeFontKey = key;
+            return _noticeFont;
         }
 
         /// <summary>对任意 RowTextBox 应用自定义规则集（外部扩展点；先清全部聊天样式）。</summary>
@@ -740,6 +814,7 @@ namespace ChatFlow
         internal static Style AttachmentStyleField => AttachmentStyle;
         internal static Style ReasoningMarkStyleField => ReasoningMarkStyle;
         internal static Style FailureStyleField => FailureStyle;
+        internal static Style NoticeStyleField => NoticeStyle;
 
         internal static bool IsFoldStart(FastColoredTextBox box, int lineIndex)
             => lineIndex < box.LinesCount && !string.IsNullOrEmpty(box[lineIndex].FoldingStartMarker);

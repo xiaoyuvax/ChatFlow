@@ -2305,6 +2305,13 @@ public sealed class ChatLinkClickedEventArgs : EventArgs
         /// <summary>自动提示的来源标签（协作提示 / 私信 / Puppet 动作…）；未分类时退回「协作提示」。</summary>
         public string NoticeLabel => NoticeKindText(Turn?.NoticeKind);
 
+        /// <summary>正文位置正在显示流式状态行（等待模型响应/重试/命令仍在执行…）：整行用强调色，与正文区分。
+        /// 执行中的工具行（&gt;&gt; 开头）不算状态行，保持工具行自己的配色。</summary>
+        internal bool IsStatusLine
+            => !IsUser && Turn != null && Turn.Streaming && Text.Length > 0
+               && Text == Turn.ToolStatusText
+               && !Text.TrimStart().StartsWith(">>", StringComparison.Ordinal);
+
         /// <summary>展示文本：助手条目在正文前附上可见的工具调用行（每次调用一行），示意 Agent 发起了工具/助理调用。
         /// 流式期间**不堆积已完成工具行**（历史 bug：正文底部堆到 11 行，与思考区轨迹重复）——正文为空时
         /// 先显示正在执行的工具行（<see cref="ChatTurn.ToolStatusText"/>，并行批次多行齐显、整批清除），

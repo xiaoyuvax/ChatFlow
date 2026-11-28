@@ -432,6 +432,73 @@ namespace ChatFlow.Tests
             }
         }
 
+        [StaFact]
+        public void Body_HostNoticeHead_GetsAccentBoldOnly()
+        {
+            (string Text, string Tail, string HeadEnd)[] cases =
+            [
+                ("已达单次任务步数上限（120 步，已自动追加 1 次）。已执行的步骤：", "已执行的步骤", "。"),
+                ("（已停止）", null, null),
+                ("（进程中断，这一轮没有跑完，下面是中断前已经产出的内容）\n\n正文", null, null),
+                ("正在压缩上下文…（最长约 2 分钟）", null, null),
+                ("压缩失败：超时", null, "超时"),
+                ("模型这次没有返回正文。直接说「继续」会接着做。", "直接说", "。"),
+            ];
+            foreach (var (text, tail, headEnd) in cases)
+            {
+                using var box = NewBox();
+                box.Text = text;
+                ChatTextStyler.ApplyBody(box, text);
+                Assert.True(HasStyle(box[0], 0, ChatTextStyler.NoticeStyleField), "首句声明未用强调色加粗：" + text);
+                if (tail != null)
+                    Assert.False(HasStyle(box[0], text.IndexOf(tail, StringComparison.Ordinal),
+                        ChatTextStyler.NoticeStyleField), "声明之后的明细不该跟着染色：" + text);
+                if (headEnd != null)
+                    Assert.True(HasStyle(box[0], text.IndexOf(headEnd, StringComparison.Ordinal),
+                        ChatTextStyler.NoticeStyleField), "首句声明的结尾没被染色：" + text);
+            }
+        }
+
+        [Fact]
+        public void HostNoticeKinds_AreRecognized()
+        {
+            string[] texts =
+            [
+                "（模型没有返回正文。）",
+                "（上游以内容策略拦截了本次回答，未返回正文。）",
+                "（模型只返回了安全判定，没有正文；已自动重试仍为空。）",
+                "模型这次被安全策略拦下了（没有返回正文）。换个说法再试。",
+                "（已停止）",
+                "（进程中断，这一轮没有跑完，下面是中断前已经产出的内容）",
+                "（本轮没有产出正文，已执行 3 步；说「继续」会接着做。）",
+                "正在压缩上下文…（最长约 2 分钟）",
+                "压缩失败：超时",
+                "未压缩：没有可压缩的上下文。",
+                "已压缩上下文：1,000 → 300 tokens",
+                "（本轮提前收尾）模型这次在思考阶段跑偏，已就地收住。",
+            ];
+            foreach (string text in texts)
+                Assert.True(ChatTextStyler.HasNoticeHead(text) || ChatTextStyler.IsGuardStop(text),
+                    "未识别为宿主声明：" + text);
+            Assert.True(ChatTextStyler.IsGuardStop(texts[^1]));
+            Assert.False(ChatTextStyler.HasNoticeHead("这是一条正常的模型回复，提到（已停止）字样但不在开头。"));
+            Assert.False(ChatTextStyler.HasNoticeHead("已停止服务后再重试。"));
+        }
+
+        [StaFact]
+        public void MarkdownNoticeHead_GetsAccentBold()
+        {
+            using var box = new MarkdownRowTextBox();
+            box.Font = new System.Drawing.Font("Microsoft YaHei UI", 10f);
+            string text = "（已停止）";
+            box.SetMarkdown(text);
+            ChatTextStyler.ApplyNoticeHead(box, text);
+
+            box.Select(0, text.Length);
+            Assert.Equal(ChatTextStyler.NoticeFore, box.SelectionColor);
+            Assert.True(box.SelectionFont?.Bold == true, "markdown 正文首句未加粗");
+        }
+
         private static bool HasStyle(Line line, int charIndex, Style style)
         {
             if (charIndex < 0 || line == null || charIndex >= line.Count) return false;

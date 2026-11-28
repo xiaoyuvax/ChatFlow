@@ -140,10 +140,6 @@ namespace ChatFlow
 
         private static ChatPalette P => ChatTheme.Current;   // null = 浅色（沿用原配色）
 
-        /// <summary>失败说明的正文（前缀之外的错误原因）用弱化字色，与模型正文区分。</summary>
-        private static Color FailureBodyFore()
-            => P != null ? P.ChatThinkingFore : Color.FromArgb(0x5F, 0x6E, 0x7E);
-
         /// <summary>协作提示的底色（淡黄）。设成了透明表示不铺。</summary>
         private static Color? NoticeFill()
             => P != null && P.NoticeBack != Color.Empty ? P.NoticeBack : Color.FromArgb(0xFF, 0xFF, 0xE0);
@@ -302,6 +298,10 @@ namespace ChatFlow
             txt.ContextMenuStrip = owner.ContextMenuStrip;
             // 失败说明（宿主拼的「执行失败：…」）不是模型正文：整段用弱化字色区分，前缀由样式染深红
             bool failed = !item.IsUser && ChatTextStyler.IsFailure(item.Text);
+            // 整段用强调色的正文：失败说明、护栏收尾、流式状态行（首句染色由样式另行处理）
+            bool accentBody = failed
+                              || (!item.IsUser && ChatTextStyler.IsGuardStop(item.Text))
+                              || item.IsStatusLine;
             bool useMarkdown =
 #if NET8_0_OR_GREATER
                 // 失败说明不是模型正文：不走 markdown，按纯文本弱化显示（前缀另行染深红）
@@ -319,7 +319,7 @@ namespace ChatFlow
             if (useMarkdown)
             {
 #if NET8_0_OR_GREATER
-                if (bodyChanged) BindMarkdownSegments(item.Text, font, _bodyWidth);
+                if (bodyChanged) BindMarkdownSegments(item.Text, font, _bodyWidth, accentBody);
 #endif
             }
             else
@@ -348,7 +348,7 @@ namespace ChatFlow
             // 勾选按整轮生效、由第一片代表：续片不单独出勾选框，免得只取消其中一段
             chk.Visible = _showSelection && !item.IsContinuation && !item.Notice;
             txt.BackColor = owner.BackColor;
-            txt.ForeColor = failed ? FailureBodyFore()
+            txt.ForeColor = accentBody ? ChatTextStyler.NoticeFore
                 : P != null ? P.ChatFore : Color.FromArgb(0x1B, 0x26, 0x33);
             txtThinking.ForeColor = P != null ? P.ChatThinkingFore : Color.FromArgb(0x5F, 0x6E, 0x7E);
             // 思考区底色与聊天背景一致，避免 FCTB 出现色块。
@@ -473,7 +473,7 @@ namespace ChatFlow
 #if NET8_0_OR_GREATER
         /// <summary>markdown 模式绑定：散文与围栏代码段按原文顺序各成一块，散文交给 MarkdownTextBox，
         /// 代码交给等宽 FCTB（按语言高亮）。块按索引池化复用，块类型变了才重建。</summary>
-        private void BindMarkdownSegments(string text, Font font, int bodyWidth)
+        private void BindMarkdownSegments(string text, Font font, int bodyWidth, bool accentBody = false)
         {
             var segments = ChatMarkdown.SplitSegments(text);
             while (_blocks.Count > segments.Count) RemoveBlockAt(_blocks.Count - 1);
@@ -504,12 +504,15 @@ namespace ChatFlow
                 {
                     var prose = block.Prose;
                     prose.BackColor = owner.BackColor;
-                    prose.ForeColor = P != null ? P.ChatFore : Color.FromArgb(0x1B, 0x26, 0x33);
+                    prose.ForeColor = accentBody ? ChatTextStyler.NoticeFore
+                        : P != null ? P.ChatFore : Color.FromArgb(0x1B, 0x26, 0x33);
                     prose.Font = new Font(font, font.Style);
                     prose.Width = Math.Max(Dip(20), bodyWidth - Dip(FoldGutterWidth));
                     _ = prose.Handle;
                     block.ProseSource = content;
                     prose.SetMarkdown(content);
+                    // 宿主声明的首句（预算/上限、空正文/拦截、停止/中断、压缩进度）：强调色加粗
+                    if (i == 0) ChatTextStyler.ApplyNoticeHead(prose, text);
                 }
             }
         }
