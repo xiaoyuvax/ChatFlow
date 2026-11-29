@@ -293,7 +293,7 @@ namespace ChatFlow
 
         // ============ 入口 ============
         /// <summary>正文消息样式。text 为 null/空时仅清空旧样式。</summary>
-        public static void ApplyBody(RowTextBox box, string text, bool streaming = false)
+        public static void ApplyBody(RowTextBox box, string text, bool streaming = false, FoldSnapshot keepFolds = null)
         {
             EnsureStyles();
             if (box == null || box.IsDisposed) return;
@@ -319,6 +319,7 @@ namespace ChatFlow
                 range.SetStyle(CodeBlockStyle, FenceRegex);
                 ApplyCodeBlockFolding(box, text);
                 ApplyBraceBlockFolding(box, text); // 无围栏的多行 JSON（正文里也可能出现）
+                RestoreFolds(box, keepFolds);      // 用户手动折/展开过的块保持原状
                 // 失败说明（宿主拼的「执行失败：…」）：前缀深红加粗，其余字色由行控件弱化
                 if (IsFailure(text)) range.SetStyle(FailureStyle, FailureStartRegex);
                 // 宿主声明（预算/上限、空正文/拦截、停止/中断、压缩进度）的首句：强调色加粗
@@ -347,7 +348,7 @@ namespace ChatFlow
         }
 
         /// <summary>思考区样式（工具调用/结果/输出行、附件标题、🧠 标记 + 结构化折叠）。text 为 null/空时仅清空。</summary>
-        public static void ApplyThinking(RowTextBox box, string text)
+        public static void ApplyThinking(RowTextBox box, string text, FoldSnapshot keepFolds = null)
         {
             EnsureStyles();
             if (box == null || box.IsDisposed) return;
@@ -378,6 +379,7 @@ namespace ChatFlow
                 ApplyBlockquoteFolding(box, text);
                 ApplyBraceBlockFolding(box, text); // 工具输出里的裸 JSON 默认折叠（省空间）
                 if (CollapseCodeBlocksByDefault) CollapseAllMarkedFences(box, text);   // 冷加载历史：长代码块再收一层
+                RestoreFolds(box, keepFolds);   // 用户手动折/展开过的块保持原状（重渲染不改变折叠状态）
             }
             catch
             {
@@ -711,6 +713,61 @@ namespace ChatFlow
             }
             catch { /* 折叠失败不影响文本显示 */ }
         }
+
+        /// <summary>重渲染前的折叠状态快照：折叠起始行（序号 + 行文本）→ 是否被收起。
+        /// 重渲染（SetText 会重建全部行、丢失标记与可见状态）后据此把用户手动折/展开的块还原回去。</summary>
+        public sealed class FoldSnapshot
+        {
+            internal readonly Dictionary<string, bool> States = new(StringComparer.Ordinal);
+
+            public bool IsEmpty => States.Count == 0;
+        }
+
+        /// <summary>记录当前所有折叠起始行的收起/展开状态。必须在改文本之前调用（改文本会丢标记与可见状态）。</summary>
+        public static FoldSnapshot CaptureFolds(RowTextBox box)
+        {
+            var snapshot = new FoldSnapshot();
+            if (box == null || box.IsDisposed) return snapshot;
+            try
+            {
+                int ordinal = 0;
+                for (int i = 0; i < box.LinesCount; i++)
+                {
+                    if (string.IsNullOrEmpty(box[i].FoldingStartMarker)) continue;
+                    snapshot.States[FoldKey(ordinal++, box.GetLineText(i))] =
+                        box.GetVisibleState(i) == VisibleState.StartOfHiddenBlock;
+                }
+            }
+            catch { /* 快照失败退化为默认折叠行为 */ }
+            return snapshot;
+        }
+
+        /// <summary>把快照里的收起/展开状态重新施加到刚重渲染的控件上（键不匹配的新块保持默认行为）。</summary>
+        private static void RestoreFolds(RowTextBox box, FoldSnapshot snapshot)
+        {
+            if (snapshot == null || snapshot.IsEmpty) return;
+            try
+            {
+                int ordinal = 0;
+                for (int i = 0; i < box.LinesCount; i++)
+                {
+                    if (string.IsNullOrEmpty(box[i].FoldingStartMarker)) continue;
+                    if (!snapshot.States.TryGetValue(FoldKey(ordinal++, box.GetLineText(i)), out bool folded)) continue;
+                    if (folded)
+                    {
+                        if (box.GetVisibleState(i) == VisibleState.Visible) TryCollapse(box, i);
+                    }
+                    else if (box.GetVisibleState(i) != VisibleState.Visible)
+                    {
+                        box.ExpandFoldedBlock(i);
+                    }
+                }
+            }
+            catch { /* 还原失败不影响文本显示 */ }
+        }
+
+        /// <summary>折叠状态快照的键：折叠起始行序号 + 行文本（尾随空白无关）。</summary>
+        private static string FoldKey(int ordinal, string line) => ordinal + "|" + (line ?? string.Empty).TrimEnd();
 
         /// <summary>无围栏多行 JSON 块默认折叠的最小跨度（行数）：太短的不折。</summary>
         internal const int MinBraceBlockSpanToCollapse = 3;

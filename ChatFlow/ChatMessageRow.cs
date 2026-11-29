@@ -326,9 +326,10 @@ namespace ChatFlow
             {
                 if (bodyChanged)
                 {
+                    var folds = ChatTextStyler.CaptureFolds(txt);
                     txt.SetFontPreserveZoom(font);
                     txt.SetTextCaretEnd(body);
-                    ChatTextStyler.ApplyBody(txt, body, item.Turn.Streaming);
+                    ChatTextStyler.ApplyBody(txt, body, item.Turn.Streaming, folds);
                 }
             }
             _bodyKey = bodyKey;
@@ -389,9 +390,11 @@ namespace ChatFlow
                     || Math.Abs((item.ThinkingText ?? "").Length - _thinkingRenderedLength) >= ThinkingRerenderDelta);
             if (thinkingBoxShown && item.ThinkingText != null && bigEnough)
             {
+                // 改文本会重建所有行（折叠标记与可见状态一起丢），先记下用户手动折/展开的块，重渲染后还原
+                var folds = ChatTextStyler.CaptureFolds(txtThinking);
                 txtThinking.SetFontPreserveZoom(GetThinkingFont(font));
                 txtThinking.SetTextCaretEnd(item.ThinkingText);
-                ChatTextStyler.ApplyThinking(txtThinking, item.ThinkingText);
+                ChatTextStyler.ApplyThinking(txtThinking, item.ThinkingText, folds);
                 txtThinking.ContextMenuStrip = owner.ContextMenuStrip;
                 _thinkingRerenderedAt = Environment.TickCount64;
                 _thinkingRenderedLength = item.ThinkingText.Length;
@@ -678,8 +681,9 @@ namespace ChatFlow
             _binding = true;
             ShowMarkdown(false);
             string body = ChatTextStyler.IndentPromptBlocks(fullText);
+            var folds = ChatTextStyler.CaptureFolds(txt);
             txt.SetTextCaretEnd(body);
-            ChatTextStyler.ApplyBody(txt, body, Item.Turn.Streaming);
+            ChatTextStyler.ApplyBody(txt, body, Item.Turn.Streaming, folds);
             _binding = false;
         }
 
@@ -712,8 +716,9 @@ namespace ChatFlow
             if (thinkingBoxShown)
             {
                 _binding = true;
+                var folds = ChatTextStyler.CaptureFolds(txtThinking);
                 txtThinking.SetTextCaretEnd(thinkingText);
-                ChatTextStyler.ApplyThinking(txtThinking, thinkingText);
+                ChatTextStyler.ApplyThinking(txtThinking, thinkingText, folds);
                 _binding = false;
             }
             LayoutContent();

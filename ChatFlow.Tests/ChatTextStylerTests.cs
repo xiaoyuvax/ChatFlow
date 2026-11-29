@@ -759,5 +759,50 @@ namespace ChatFlow.Tests
 
             Assert.Equal(text, ChatTextStyler.ExtractPromptText(text));
         }
+
+        [StaFact]
+        public void Thinking_ManualFoldSurvivesRerender()
+        {
+            // 思维区重渲染（流式增量到阈值 / 重新展开）会重设文本，必须保住用户手动折叠的块
+            using var box = NewBox();
+            string text = "先想一下。\n\n```cs\nvar a = 1;\nvar b = 2;\nvar c = 3;\n```\n\n再看结论";
+            box.Text = text;
+            ChatTextStyler.ApplyThinking(box, text);
+            Assert.True(ChatTextStyler.IsFoldStart(box, 2), "围栏代码块应可折叠");
+            Assert.Equal(VisibleState.Visible, box.GetVisibleState(2));
+
+            box.CollapseFoldingBlock(2);   // 用户手动折叠
+            Assert.Equal(VisibleState.StartOfHiddenBlock, box.GetVisibleState(2));
+
+            var folds = ChatTextStyler.CaptureFolds(box);
+            string grown = text + "\n\n继续想……";
+            box.Text = grown;              // 改文本：标记与可见状态一起丢
+            ChatTextStyler.ApplyThinking(box, grown, folds);
+
+            Assert.Equal(VisibleState.StartOfHiddenBlock, box.GetVisibleState(2));
+            Assert.Equal(VisibleState.Hidden, box.GetVisibleState(3));
+        }
+
+        [StaFact]
+        public void Body_ManualExpandSurvivesRerender()
+        {
+            // 默认收起的块被用户手动展开后，重渲染不能再收回去
+            using var box = NewBox();
+            string text = "前文\n```json\n{\n  \"a\": 1,\n  \"b\": 2\n}\n```\n后文";
+            box.Text = text;
+            ChatTextStyler.ApplyBody(box, text);
+            Assert.Equal(VisibleState.StartOfHiddenBlock, box.GetVisibleState(1));
+
+            box.ExpandFoldedBlock(1);      // 用户手动展开
+            Assert.Equal(VisibleState.Visible, box.GetVisibleState(1));
+
+            var folds = ChatTextStyler.CaptureFolds(box);
+            string grown = text + "\n补一句";
+            box.Text = grown;
+            ChatTextStyler.ApplyBody(box, grown, false, folds);
+
+            Assert.Equal(VisibleState.Visible, box.GetVisibleState(1));
+            Assert.Equal(VisibleState.Visible, box.GetVisibleState(2));
+        }
     }
 }

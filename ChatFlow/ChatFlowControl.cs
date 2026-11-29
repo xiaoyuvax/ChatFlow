@@ -309,8 +309,9 @@ namespace ChatFlow
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint
                 | ControlStyles.OptimizedDoubleBuffer
-                | ControlStyles.UserPaint
-                | ControlStyles.ResizeRedraw, true);
+                | ControlStyles.UserPaint, true);
+            // 不要 ResizeRedraw：它让每个像素的 resize 都把整个聊天区重画一遍，
+            // 2750x1290 的双缓冲位图就是 35MB/帧，拖动直接卡死。露出/收起的那一条由系统自己失效重画。
             BackColor = ChatTheme.Current?.Back ?? Color.WhiteSmoke;
             vbar.Dock = DockStyle.Right;
             vbar.ValueChanged += vbar_ValueChanged;
@@ -345,8 +346,11 @@ namespace ChatFlow
                 markdownDelay.Stop();
                 if (MarkdownReady || IsDisposed) return;
                 MarkdownReady = true;
-                UpgradeMarkdownRows();
+                // 一屏行一次全补成 markdown 就是松手后那几秒白屏：交给节拍器每拍补一行，
+                // 正文逐步出现，期间仍能滚动/输入（滚动走 PauseMarkdown，直接打断）。
+                markdownPump.Start();
             };
+            markdownPump.Tick += (_, _) => UpgradeMarkdownRows();
 
             ChatTheme.Changed += OnAppThemeChanged;
         }
@@ -526,7 +530,7 @@ namespace ChatFlow
         protected override void Dispose(bool disposing)
         {
             if (disposing) ChatTheme.Changed -= OnAppThemeChanged;
-            if (disposing) markdownDelay.Dispose();
+            if (disposing) { markdownDelay.Dispose(); markdownPump.Dispose(); }
             if (disposing) scrollDragIdle.Dispose();
             if (disposing) flashPulse.Dispose();
             if (disposing) jumpHoverPoll.Dispose();   // 悬停菜单的轮询：控件销毁就停
@@ -1080,18 +1084,27 @@ namespace ChatFlow
         private void PauseMarkdown()
         {
             MarkdownReady = false;
+            markdownPump.Stop();   // 正在逐行补渲染也要停：滚动时补一行就是一次卡顿
             markdownDelay.Stop();
             markdownDelay.Start();
         }
 
+        /// <summary>markdown 补渲节拍器：每拍只补一行（单行散文块实测可到上百毫秒）。</summary>
+        private readonly System.Windows.Forms.Timer markdownPump = new() { Interval = 16 };
+
+        /// <summary>上一拍补过的行：还是纯文本就跳过，别在同一行上死循环。</summary>
+        private ChatMessageRow lastUpgraded;
+
+        /// <summary>把一行可见行补成 markdown，然后继续下一拍；没有待补的行就停。
+        /// 一次全补会让松手后整屏卡住几秒，这里改成逐行，用户看到正文一段段出现。</summary>
         private void UpgradeMarkdownRows()
         {
-            if (IsDisposed || suspendRendering || items.Count == 0) return;
+            if (IsDisposed || suspendRendering || items.Count == 0) { markdownPump.Stop(); return; }
             // 只把已经实例化的行重升成 markdown，且高度按实测回填：整份高度缓存作废会让
             // 所有行在「估算 ↔ 实测」之间来回跳，滚动位置跟着被弹到别处。
             var anchor = CaptureAnchor();
             int width = vbar.Visible ? Width - vbar.Width : Width;
-            bool changed = false;
+            bool changed = false, pending = false;
             foreach (var (item, row) in realized.ToArray())
             {
                 // 只有「用户正在这段里选字」才不动：重绑会清掉选区。
@@ -1099,23 +1112,30 @@ namespace ChatFlow
                 // 永远不会再有下一次升级窗口，鼠标恰好压在聊天区时切回来一直是纯文本）。
                 if (row.IsMarkdownRendered || row.HasTextSelection) continue;
                 if (!ChatMarkdown.UseMarkdown(item.Text, item.Turn.Streaming)) continue;
+                // 上一拍补过它却还是纯文本（这行渲不成 markdown）：跳过，否则同一行每 16ms 重绑一次，
+                // 节拍器永远停不下来，界面一直卡。
+                if (row == lastUpgraded) continue;
+                lastUpgraded = row;
+                pending = true;
                 int measured = row.Bind(item, chatFont, width);
                 measuredItems.Add(item);
-                if (measured <= 0) continue;
-                if (heightCache.TryGetValue(item, out int cached) && measured == cached) continue;
-                heightCache[item] = measured;
-                changed = true;
+                if (measured > 0 && (!heightCache.TryGetValue(item, out int cached) || measured != cached))
+                {
+                    heightCache[item] = measured;
+                    changed = true;
+                }
+                break;
             }
-            if (!changed)
+            if (!pending) { markdownPump.Stop(); return; }
+            if (changed)
             {
-                Relayout();
-                return;
+                // 只有可见行的高度变了：把视口顶部的条目钉住，别让用户眼前的正文被顶走
+                RebuildSums();
+                UpdateScrollbar();
+                RestoreAnchor(anchor);
             }
-            // 只有可见行的高度变了：把视口顶部的条目钉住，别让用户眼前的正文被顶走
-            RebuildSums();
-            UpdateScrollbar();
-            RestoreAnchor(anchor);
             Relayout();
+            markdownPump.Start();
         }
 
         private void UpdateScrollAndLayout()
@@ -1575,6 +1595,8 @@ namespace ChatFlow
         private void ReleaseRow(ChatMessageRow row)
         {
             if (ReferenceEquals(actionRow, row)) actionRow = null;
+            // 回收的行会被下一条复用：记着它「补过还是纯文本」会让复用它那条永远不升级
+            if (ReferenceEquals(lastUpgraded, row)) lastUpgraded = null;
             if (realized.Remove(row.Item))
                 row.SelectionToggled -= Row_SelectionToggled;
             row.ThinkingToggled -= Row_ThinkingToggled;
@@ -1966,58 +1988,12 @@ namespace ChatFlow
             }
             resizeDebounce.Stop();
             resizeDebounce.Start();
-            // 拖动过程中的轻量重排：不清缓存、不释放行，只按当前（旧）高度把行摆到新宽度的视口上。
-            // 行内容仍是旧宽度的排版（宽了右侧留白、窄了裁掉行尾），但布局骨架/滚动条跟得上窗口，
-            // 不会出现拖动时下半屏空白、滚动条长度错乱。松手后 debounce 按新宽度精确重排。
-            if (IsHandleCreated && realized.Count > 0 && items.Count > 0 && !inLayout)
-                RepositionOnly();
+            // 拖动过程中什么都不动：宽度一变就重排会触发每行正文整段重算换行（一屏 5 行 = 170ms/像素），
+            // 行位置又只取决于前缀和与滚动值（拖动时都不变）。宽度与高度留到松手后的 debounce 一次重排。
         }
 
         /// <summary>resize 结束后的重排节流：拖动期间不逐像素全量重排（每次全释放行+重测一屏 markdown）。</summary>
         private System.Windows.Forms.Timer resizeDebounce;
-
-        /// <summary>resize 期间的轻量重排：沿用旧高度把行摆进新视口（不重测、不新建行、不动滚动条长度）。</summary>
-        private void RepositionOnly()
-        {
-            inLayout = true;
-            try
-            {
-                int viewTop = vbar.Visible ? vbar.Value : 0;
-                int viewH = Math.Max(1, ClientSize.Height);
-                int rowWidth = vbar.Visible ? Width - vbar.Width : Width;
-                foreach (var (item, row) in realized.ToArray())
-                {
-                    if (!itemIndex.TryGetValue(item, out int idx)) continue;
-                    int top = prefixSum[idx];
-                    row.SetBounds(0, top - viewTop, rowWidth, prefixSum[idx + 1] - prefixSum[idx]);
-                }
-                foreach (var (item, thinking) in thinkingRows.ToArray())
-                {
-                    if (!itemIndex.TryGetValue(item, out int idx)) continue;
-                    int inset = (int)Math.Round(12 * DeviceDpi / 96.0);
-                    thinking.SetBounds(inset, prefixSum[idx] - viewTop,
-                        Math.Max(40, rowWidth - inset * 2), prefixSum[idx + 1] - prefixSum[idx]);
-                }
-                foreach (var (item, card) in cardRows.ToArray())
-                {
-                    if (!itemIndex.TryGetValue(item, out int idx)) continue;
-                    int inset = (int)Math.Round(12 * DeviceDpi / 96.0);
-                    card.SetBounds(inset, prefixSum[idx] - viewTop,
-                        Math.Max(40, rowWidth - inset * 2), prefixSum[idx + 1] - prefixSum[idx]);
-                }
-                foreach (var (item, linkRow) in linkRows.ToArray())
-                {
-                    if (!itemIndex.TryGetValue(item, out int idx)) continue;
-                    int inset = (int)Math.Round(12 * DeviceDpi / 96.0);
-                    linkRow.SetBounds(inset, prefixSum[idx] - viewTop,
-                        Math.Max(40, rowWidth - inset * 2), prefixSum[idx + 1] - prefixSum[idx]);
-                }
-            }
-            finally
-            {
-                inLayout = false;
-            }
-        }
 
         /// <summary>隐藏时排过版：隐藏状态下 RichEdit 不排版，markdown 散文块量到的只有几十像素，
         /// 后台标签页里收尾的正文就按这个偏小高度落盘，切回来不重测就只剩开头一段、滚到底也看不到末尾。</summary>
