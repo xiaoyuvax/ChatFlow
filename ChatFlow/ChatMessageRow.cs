@@ -53,7 +53,6 @@ namespace ChatFlow
         private bool thinkingVisible;            // 当前条目是否有思考区
         private bool thinkingHeaderShown;        // 是否显示折叠头（后续分片不显示）
         private bool thinkingBoxShown;           // 是否显示思考区文本（不用 Control.Visible：行在池里时父级不可见会误判）
-        private Rectangle _noticeRegion;         // 协作提示答复轮：思考区（折叠头 + 内容）铺淡黄底的范围
         private bool canUndo;
         private bool canCopy;
         private bool actionsShown;
@@ -144,17 +143,7 @@ namespace ChatFlow
         private static Color? NoticeFill()
             => P != null && P.NoticeBack != Color.Empty ? P.NoticeBack : Color.FromArgb(0xFF, 0xFF, 0xE0);
 
-        /// <summary>答复轮的思考区要不要铺淡黄底：只有别的 agent 发来的协作提示才染（那是它与会话主题无关的
-        /// 私下反思）。宿主提示（host）与用户反馈（feedback）是用户侧输入，答复属于会话正题，按普通轮次显示。</summary>
-        private static bool NoticeTintsThinking(ChatFlowItem item)
-            => item?.Turn?.Notice == true
-               && (item.Turn.NoticeKind ?? "").Trim().ToLowerInvariant() is not ("host" or "feedback");
-
-        /// <summary>协作提示的答复轮只染思考区（提示行本身整行染，见 <see cref="NoticeRowBackColor"/>）。</summary>
-        private static Color? NoticeBackColor(ChatFlowItem item)
-            => NoticeTintsThinking(item) ? NoticeFill() : null;
-
-        /// <summary>整行铺淡黄底：只有协作提示那一行；答复轮只染思考区，正文保持默认底色。</summary>
+        /// <summary>整行铺淡黄底：只有协作提示那一行；答复轮（含思考区）一律默认样式。</summary>
         private static Color? NoticeRowBackColor(ChatFlowItem item)
             => item?.Notice == true ? NoticeFill() : null;
 
@@ -367,10 +356,9 @@ namespace ChatFlow
                 ? "▼ " + item.ThinkingHeaderText + "（点击折叠）"
                 : "▶ " + item.ThinkingHeaderText + "（点击展开）";
             lblThinking.ForeColor = P != null ? P.ForeDim : Color.Gray;
-            // 协作提示那一行与它的答复轮：思考区铺淡黄底、深色字（深色主题的淡黄压暗一档，文字跟着反白）。
-            // 提示行整行都是淡黄底（含折叠头与展开后的全文），别在里面留一块白底；
-            // 答复轮只染思考区，正文仍用默认底色：要告知用户的内容才进正文。
-            if ((NoticeRowBackColor(item) ?? NoticeBackColor(item)) is { } back)
+            // 协作提示那一行整行铺淡黄底（含折叠头与展开后的全文），别在里面留一块白底；
+            // 答复轮（含它的思考区）一律默认样式：宿主消息之后的思考不是「提示」本身。
+            if (NoticeRowBackColor(item) is { } back)
             {
                 Color fore = back.GetBrightness() < 0.5f
                     ? Color.FromArgb(0xFF, 0xF1, 0xB8)
@@ -435,7 +423,7 @@ namespace ChatFlow
 
         /// <summary>本行是否带消息顶部留白：只有一轮的第一条（用户消息、助手首段）与上一轮分开；
         /// 同一轮正文之后的思维段、超长拆片紧接前一条，再给整块留白就是正文之间夹一条空行；
-        /// 协作提示整轮（含答复轮）都不留白：提示行整行铺底色，答复轮只有淡黄思考区，留白会让色块凭空高出一截。</summary>
+        /// 协作提示整轮（含答复轮）都不留白：提示行整行铺底色，答复轮紧接提示行。</summary>
         internal static bool HasTopPad(ChatFlowItem item)
             => item != null && !item.IsContinuation && item.Turn?.Notice != true && item.Phase <= 0;
 
@@ -900,16 +888,12 @@ namespace ChatFlow
         protected override void OnPaint(PaintEventArgs e)
         {
             // 协作提示那一行整行铺淡黄底（圆角内缩一点，别顶到相邻消息）。这一行没有顶部留白，
-            // 底色从行顶开始铺，否则内容顶到色块外面；答复轮只铺思考区，正文保持默认底色。
+            // 底色从行顶开始铺，否则内容顶到色块外面；答复轮不铺底色。
             if (NoticeRowBackColor(Item) is { } back)
             {
                 int inset = Dip(MessageTopPad) / 2;
                 FillNotice(e.Graphics, new Rectangle(inset, 0,
                     Math.Max(1, Width - inset * 2), Math.Max(1, Height - inset / 2)), back);
-            }
-            else if (!_noticeRegion.IsEmpty && NoticeBackColor(Item) is { } thinkBack)
-            {
-                FillNotice(e.Graphics, _noticeRegion, thinkBack);
             }
             base.OnPaint(e);
         }
@@ -1026,24 +1010,6 @@ namespace ChatFlow
             if (!markdownMode) txt.BringToFront();
             btnUndo.BringToFront();
             btnCopy.BringToFront();
-
-            // 协作提示答复轮：只有思考区（折叠头 + 内容）铺淡黄底，正文保持默认底色。
-            // 放在布局末尾：宽度变化（OnSizeChanged）也要跟着更新色块范围。
-            _noticeRegion = Rectangle.Empty;
-            if (Item?.IsUser == false && NoticeTintsThinking(Item))
-            {
-                var box = Rectangle.Empty;
-                if (thinkingHeaderShown) box = lblThinking.Bounds;
-                if (thinkingBoxShown)
-                    box = box.IsEmpty ? txtThinking.Bounds : Rectangle.Union(box, txtThinking.Bounds);
-                if (!box.IsEmpty)
-                {
-                    // 与协作提示那一行的色块同宽（提示整行按 MessageTopPad/2 内缩）
-                    int inset = Dip(MessageTopPad) / 2;
-                    _noticeRegion = new Rectangle(inset, box.Top,
-                        Math.Max(1, Width - inset * 2), box.Height);
-                }
-            }
         }
 
 #if NET8_0_OR_GREATER

@@ -356,19 +356,13 @@ namespace ChatFlow.Tests
         }
 
         [StaFact]
-        public void NoticeReply_FillsThinkingOnly_AndHasNoTopPad()
+        public void NoticeReply_KeepsThinkingUnfilled_AndHasNoTopPad()
         {
-            // 协作提示的答复轮：思考区铺淡黄底（与提示同一格式，用户可整块跳过），正文保持默认底色。
-            var turn = new ChatTurn
-            {
-                User = new ChatMessage("user", "【协作提示】私信"),
-                Assistant = new ChatMessage("assistant", ""),
-                Notice = true,
-                ThinkingExpanded = true,
-                ReasoningText = "想一下"
-            };
-            var item = new ChatFlowItem(turn, ChatFlowItemKind.Assistant);
-            Assert.False(ChatMessageRow.HasTopPad(item), "协作提示答复轮不留消息顶部空行");
+            // 宿主消息（协作提示 / 私信 / 宿主提示 / 用户反馈）之后的答复轮：思考区一律默认样式，
+            // 不再沿用提示行的淡黄底（用户侧曾报「宿主消息后所有思考折叠区都变成浅黄底」）。
+            System.Drawing.Color fill = ChatTheme.Current != null && ChatTheme.Current.NoticeBack != System.Drawing.Color.Empty
+                ? ChatTheme.Current.NoticeBack
+                : System.Drawing.Color.FromArgb(0xFF, 0xFF, 0xE0);
 
             using var ownerFlow = new ChatFlowControl();
             using var row = new ChatMessageRow(ownerFlow);
@@ -378,20 +372,29 @@ namespace ChatFlow.Tests
             host.Show();
             try
             {
-                row.Bind(item, font, 600);
-                var lbl = GetField<WF.Label>(row, "lblThinking");
-                var txt = GetField<WF.Control>(row, "txt");
-                var region = (System.Drawing.Rectangle)typeof(ChatMessageRow)
-                    .GetField("_noticeRegion", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
-                    .GetValue(row);
-                System.Drawing.Color fill = ChatTheme.Current != null && ChatTheme.Current.NoticeBack != System.Drawing.Color.Empty
-                    ? ChatTheme.Current.NoticeBack
-                    : System.Drawing.Color.FromArgb(0xFF, 0xFF, 0xE0);
+                foreach (string kind in new[] { "", "collab", "mention", "host", "feedback" })
+                {
+                    var turn = new ChatTurn
+                    {
+                        User = new ChatMessage("user", "【协作提示】私信"),
+                        Assistant = new ChatMessage("assistant", ""),
+                        Notice = true,
+                        NoticeKind = kind,
+                        ThinkingExpanded = true,
+                        ReasoningText = "想一下"
+                    };
+                    var item = new ChatFlowItem(turn, ChatFlowItemKind.Assistant);
+                    Assert.False(ChatMessageRow.HasTopPad(item), "提示答复轮不留消息顶部空行");
 
-                Assert.Equal(fill, lbl.BackColor);       // 思考区（折叠头）铺淡黄底
-                Assert.NotEqual(fill, txt.BackColor);    // 正文保持默认底色
-                Assert.False(region.IsEmpty, "答复轮应有思考区色块范围");
-                Assert.True(region.Bottom <= row.Height, "色块不能超出本行");
+                    row.Bind(item, font, 600);
+                    var lbl = GetField<WF.Label>(row, "lblThinking");
+                    var txt = GetField<WF.Control>(row, "txt");
+                    var thinking = GetField<WF.Control>(row, "txtThinking");
+
+                    Assert.NotEqual(fill, lbl.BackColor);        // 折叠头不铺淡黄底
+                    Assert.NotEqual(fill, thinking.BackColor);   // 展开后的思考全文也不铺
+                    Assert.NotEqual(fill, txt.BackColor);        // 正文保持默认底色
+                }
             }
             finally
             {
@@ -402,19 +405,28 @@ namespace ChatFlow.Tests
         }
 
         [StaFact]
-        public void FeedbackNoticeReply_KeepsThinkingUnfilled()
+        public void PooledRow_NoticeReplyThenNormalTurn_DropsNoticeFill()
         {
-            // 用户反馈（/complain）是宿主消息：答复属于会话正题，思考区不沿用提示行的淡黄底
-            var turn = new ChatTurn
+            // 回归：池化行先绑提示答复轮、再绑普通轮次时，思考区不能残留上一条的淡黄底。
+            System.Drawing.Color fill = ChatTheme.Current != null && ChatTheme.Current.NoticeBack != System.Drawing.Color.Empty
+                ? ChatTheme.Current.NoticeBack
+                : System.Drawing.Color.FromArgb(0xFF, 0xFF, 0xE0);
+            var notice = new ChatTurn
             {
-                User = new ChatMessage("user", "[用户反馈] 对 Loop 表现不满"),
+                User = new ChatMessage("user", "【协作提示】私信"),
                 Assistant = new ChatMessage("assistant", ""),
                 Notice = true,
-                NoticeKind = "feedback",
+                NoticeKind = "mention",
                 ThinkingExpanded = true,
                 ReasoningText = "想一下"
             };
-            var item = new ChatFlowItem(turn, ChatFlowItemKind.Assistant);
+            var normal = new ChatTurn
+            {
+                User = new ChatMessage("user", "普通提问"),
+                Assistant = new ChatMessage("assistant", "普通回答"),
+                ThinkingExpanded = true,
+                ReasoningText = "正常思考"
+            };
 
             using var ownerFlow = new ChatFlowControl();
             using var row = new ChatMessageRow(ownerFlow);
@@ -424,19 +436,13 @@ namespace ChatFlow.Tests
             host.Show();
             try
             {
-                row.Bind(item, font, 600);
+                row.Bind(new ChatFlowItem(notice, ChatFlowItemKind.Assistant), font, 600);
+                row.Bind(new ChatFlowItem(normal, ChatFlowItemKind.Assistant), font, 600);
                 var lbl = GetField<WF.Label>(row, "lblThinking");
                 var thinking = GetField<WF.Control>(row, "txtThinking");
-                var region = (System.Drawing.Rectangle)typeof(ChatMessageRow)
-                    .GetField("_noticeRegion", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
-                    .GetValue(row);
-                System.Drawing.Color fill = ChatTheme.Current != null && ChatTheme.Current.NoticeBack != System.Drawing.Color.Empty
-                    ? ChatTheme.Current.NoticeBack
-                    : System.Drawing.Color.FromArgb(0xFF, 0xFF, 0xE0);
 
                 Assert.NotEqual(fill, lbl.BackColor);
                 Assert.NotEqual(fill, thinking.BackColor);
-                Assert.True(region.IsEmpty, "反馈轮答复不铺淡黄底");
             }
             finally
             {
