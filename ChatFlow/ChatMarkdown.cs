@@ -12,35 +12,141 @@ namespace ChatFlow
         private static readonly Regex ListItem = new(@"^\s{0,3}([-*+]|\d{1,9}[.)])\s+\S", RegexOptions.Compiled);
         private static readonly Regex Inline = new(@"(?:\*\*[^*\n]+\*\*|__[^_\n]+__|`[^`\n]+`|~~[^~\n]+~~|!?\[[^\]\n]*\]\([^)\n]+\))", RegexOptions.Compiled);
 
-        /// <summary>返回正文里第一个 markdown 表格首行（表头）的行号（0 起）；没有表格返回 -1。
-        /// 判据与 FCTB 的 AlignMarkdownTables 一致：本行含 |，下一行是分隔线行。跳过围栏内的代码。</summary>
-        public static int FirstTableLine(string text)
+        /// <summary>正文里的一个 markdown 表格：表头行号（0 起）、末行行号、原文（表头 + 分隔线 + 数据行，原样）。</summary>
+        public readonly record struct ChatTable(int StartLine, int EndLine, string Text);
+
+        /// <summary>表头各格的可搜索文本（去掉行内标记、去掉空单元格），用于在渲染后的散文里认出这张表；</summary>
+        public static List<string> HeaderCells(string table)
         {
-            if (string.IsNullOrEmpty(text)) return -1;
+            var cells = new List<string>();
+            if (string.IsNullOrEmpty(table)) return cells;
+            string header = table.Replace("\r\n", "\n").Split('\n')[0];
+            foreach (string cell in SplitCells(header))
+            {
+                string text = StripInline(cell);
+                if (text.Length > 0) cells.Add(text);
+            }
+            return cells;
+        }
+
+        /// <summary>表头第一格的可搜索文本（去掉行内标记），用于在渲染后的散文里定位这张表；取不到返回 null。</summary>
+        public static string FirstCellText(string table)
+        {
+            if (string.IsNullOrEmpty(table)) return null;
+            string header = table.Replace("\r\n", "\n").Split('\n')[0];
+            foreach (string cell in SplitCells(header))
+            {
+                string text = StripInline(cell);
+                if (text.Length > 0) return text;
+            }
+            return null;
+        }
+
+        /// <summary>按未被转义、不在行内代码里的竖线切单元格。</summary>
+        private static List<string> SplitCells(string line)
+        {
+            var cells = new List<string>();
+            if (string.IsNullOrEmpty(line)) return cells;
+            var sb = new System.Text.StringBuilder();
+            bool inCode = false;
+            for (int i = 0; i < line.Length; i++)
+            {
+                char c = line[i];
+                if (c == '\\' && i + 1 < line.Length) { sb.Append(c).Append(line[i + 1]); i++; continue; }
+                if (c == '`') inCode = !inCode;
+                if (c == '|' && !inCode) { cells.Add(sb.ToString()); sb.Clear(); continue; }
+                sb.Append(c);
+            }
+            cells.Add(sb.ToString());
+            // 首尾竖线切出来的空单元格不算一格
+            if (cells.Count > 0 && cells[0].Trim().Length == 0) cells.RemoveAt(0);
+            if (cells.Count > 0 && cells[^1].Trim().Length == 0) cells.RemoveAt(cells.Count - 1);
+            return cells;
+        }
+
+        /// <summary>去掉行内标记（链接/图片语法、强调、行内代码、删除线），留下渲染后会出现的文字。</summary>
+        private static string StripInline(string cell)
+        {
+            if (string.IsNullOrEmpty(cell)) return "";
+            string text = Regex.Replace(cell, @"!?\[([^\]\n]*)\]\([^)\n]*\)", "$1");
+            text = Regex.Replace(text, @"[*_`~]", "");
+            return text.Trim();
+        }
+
+        /// <summary>分隔线行的判据（与 FCTB 的 AlignMarkdownTables 同口径）：每格至少一个短横，可带对齐冒号。</summary>
+        private static readonly Regex TableDelimiterRow = new(
+            @"^[ \t]{0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$", RegexOptions.Compiled);
+
+        /// <summary>正文里所有 markdown 表格（按出现顺序）。
+        /// 判据比「本行含 |、下一行像分隔线」严：表头与分隔线都要含 |、列数相同、至少两列，且跳过围栏内的代码与缩进代码块——
+        /// 否则散文里的竖线、setext 标题下的 ---、单行 --- 分隔符都会被当成表格（表格标签就挂到不是表格的地方去了）。</summary>
+        public static List<ChatTable> FindTables(string text)
+        {
+            var tables = new List<ChatTable>();
+            if (string.IsNullOrEmpty(text)) return tables;
             string[] lines = text.Replace("\r\n", "\n").Split('\n');
             bool inFence = false;
-            for (int i = 0; i < lines.Length; i++)
+            for (int i = 0; i < lines.Length - 1; i++)
             {
                 if (Fence.IsMatch(lines[i])) { inFence = !inFence; continue; }
                 if (inFence) continue;
-                if (i + 1 >= lines.Length) break;
-                if (string.IsNullOrWhiteSpace(lines[i]) || !lines[i].Contains('|')) continue;
-                if (!TableSeparator.IsMatch(lines[i + 1])) continue;
-                return i;
+                if (!LooksLikeTableHeader(lines[i])) continue;
+                string separator = lines[i + 1];
+                if (separator.IndexOf('|') < 0 || !TableDelimiterRow.IsMatch(separator)) continue;
+                int cells = CountCells(lines[i]);
+                if (cells < 2 || cells != CountCells(separator)) continue;
+                int end = i + 1;
+                while (end + 1 < lines.Length && IsTableRow(lines[end + 1])) end++;
+                tables.Add(new ChatTable(i, end, string.Join("\n", lines[i..(end + 1)])));
+                i = end;
             }
-            return -1;
+            return tables;
         }
 
-        /// <summary>提取正文里第一个 markdown 表格的原文（表头 + 分隔线 + 数据行，保留原样）；没有表格返回 null。</summary>
+        /// <summary>正文里第一个 markdown 表格首行（表头）的行号（0 起）；没有表格返回 -1。</summary>
+        public static int FirstTableLine(string text)
+        {
+            var tables = FindTables(text);
+            return tables.Count > 0 ? tables[0].StartLine : -1;
+        }
+
+        /// <summary>提取正文里第一个 markdown 表格的原文；没有表格返回 null。</summary>
         public static string ExtractFirstTable(string text)
         {
-            int start = FirstTableLine(text);
-            if (start < 0) return null;
-            string[] lines = text.Replace("\r\n", "\n").Split('\n');
-            int end = start + 1;
-            while (end < lines.Length && lines[end].Trim().Length > 0 && lines[end].Contains('|'))
-                end++;
-            return string.Join("\n", lines[start..end]);
+            var tables = FindTables(text);
+            return tables.Count > 0 ? tables[0].Text : null;
+        }
+
+        /// <summary>表头行：非空、含 |、缩进不足 4 格（4 格是代码块），且本身不是分隔线行。</summary>
+        private static bool LooksLikeTableHeader(string line)
+        {
+            if (string.IsNullOrWhiteSpace(line) || line.IndexOf('|') < 0) return false;
+            if (line.Length - line.TrimStart().Length > 3) return false;
+            return !TableDelimiterRow.IsMatch(line);
+        }
+
+        /// <summary>已开表格的后续行：非空、含 |、缩进不足 4 格。</summary>
+        private static bool IsTableRow(string line)
+            => !string.IsNullOrWhiteSpace(line) && line.IndexOf('|') >= 0
+               && line.Length - line.TrimStart().Length <= 3;
+
+        /// <summary>一行的单元格数：数未被转义、不在行内代码里的竖线，去掉首尾竖线后 +1。</summary>
+        private static int CountCells(string line)
+        {
+            int pipes = 0;
+            bool inCode = false;
+            for (int i = 0; i < line.Length; i++)
+            {
+                char c = line[i];
+                if (c == '\\') { i++; continue; }
+                if (c == '`') { inCode = !inCode; continue; }
+                if (c == '|' && !inCode) pipes++;
+            }
+            string trimmed = line.Trim();
+            int edges = 0;
+            if (trimmed.StartsWith('|')) edges++;
+            if (trimmed.Length > 1 && trimmed.EndsWith('|')) edges++;
+            return Math.Max(0, pipes - edges + 1);
         }
 
         public static bool IsMarkdown(string text)

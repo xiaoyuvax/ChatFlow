@@ -56,6 +56,17 @@ namespace ChatFlow
         private bool canUndo;
         private bool canCopy;
         private bool actionsShown;
+        /// <summary>本条正文里检出的表格（Bind 时算一次）：表格标签与点击回传的表格原文都基于它。</summary>
+        private List<ChatMarkdown.ChatTable> _tables = [];
+
+        /// <summary>表格标签的边长（DIP）：gutter 很窄，标签要小于它并给竖线留位置。</summary>
+        internal const int TableTagSize = 12;
+
+        /// <summary>标签可用的横向宽度：gutter 左侧到竖线（竖线在 Width-7）之间。</summary>
+        internal static int TableTagArea(int gutterWidth) => Math.Max(6, gutterWidth - 9);
+
+        /// <summary>表格标签的提示文案（只在标签矩形上弹）。</summary>
+        private const string TableTagTip = "点击用 LoopApp 渲染表格";
 
         /// <summary>思考区展开状态切换（由折叠头点击触发）。</summary>
         public event Action<ChatFlowItem> ThinkingToggled;
@@ -75,9 +86,12 @@ namespace ChatFlow
         [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
         public ChatFlowItem Item { get; internal set; }
 
-        private readonly ToolTip tableTip = new();   // 表格标签的 tooltip（"用LoopApp生成html表格"）
+        private readonly ToolTip tableTip = new();   // 表格标签的 tooltip（只在标签矩形上弹）
 
-        private int Dip(int value) => (int)Math.Round(value * DeviceDpi / 96f);
+        /// <summary>DIP → 物理像素（静态版：给不依赖实例的子控件算标签尺寸）。</summary>
+        internal static int DipStatic(int value, int dpi) => (int)Math.Round(value * dpi / 96f);
+
+        private int Dip(int value) => DipStatic(value, DeviceDpi);
 
         /// <summary>正文可用宽度（已扣右侧留白）。Bind 时用传入宽度，之后跟随行宽。</summary>
         private int ContentWidth => _contentWidth > 0
@@ -182,8 +196,12 @@ namespace ChatFlow
             txt.MouseWheelForwarded += (delta, ctrl) => owner.ForwardWheel(delta, ctrl);
             txt.FoldingToggled += () => owner.RequestRelayout(this);
             txt.LinkClicked += (kind, target) => LinkClicked?.Invoke(Item, kind, target);
-            txt.TableTagClicked += _ => TableAppClicked?.Invoke(Item, Item?.Text);
-            tableTip.SetToolTip(txt, "点击用 LoopApp 渲染表格");
+            // 点击回传被点的那一张表（不是整条正文）：一条正文里有多张表时，宿主的 ExtractFirstTable
+            // 会把第二张表也渲染成第一张。提示只跟着标签矩形走（TableTagHovered/Left），
+            // 不给整个正文控件挂 tooltip——那样鼠标落在任何普通文字上都会弹「渲染表格」的浮层。
+            txt.TableTagClicked += table => TableAppClicked?.Invoke(Item, table ?? Item?.Text);
+            txt.TableTagHovered += p => tableTip.Show(TableTagTip, txt, txt.PointToClient(p), 3000);
+            txt.TableTagLeft += () => tableTip.Hide(txt);
 
             lblThinking = new Label
             {
@@ -305,6 +323,10 @@ namespace ChatFlow
             string bodyKey = (useMarkdown ? "md|" : "txt|") + (item.Turn.Streaming ? "s|" : "d|")
                              + font + "|" + _bodyWidth + "|" + _bodyLeft + "|" + body;
             bool bodyChanged = bodyKey != _bodyKey;
+            // 表格标签：正文里检出表格就在它表头行的左侧边条挂一个小标签（点击用 LoopApp 渲染这张表）。
+            // 流式中不挂（正文还在变，表格可能半截）；markdown 与纯文本两条路径都挂——长回复退回 FCTB 时
+            // 表格同样按表格排版（ApplyMarkdownBody 会对齐），标签与所见一致。
+            _tables = item.Turn.Streaming ? [] : ChatMarkdown.FindTables(item.Text);
             if (useMarkdown)
             {
 #if NET8_0_OR_GREATER
@@ -320,16 +342,11 @@ namespace ChatFlow
                     txt.SetTextCaretEnd(body);
                     ChatTextStyler.ApplyBody(txt, body, item.Turn.Streaming, folds);
                 }
+                txt.SetTableTags(_tables.Select(t => (t.StartLine, t.Text)).ToList());
             }
             _bodyKey = bodyKey;
+            // 必须排在渲染之后：markdown 块是这一步才建出来的，先 ShowMarkdown 只会遍历到空列表
             ShowMarkdown(useMarkdown);
-            // markdown 表格：正文里检出表格就在其首行的左侧 gutter 挂「表格」标签（点击生成 LoopApp 展示）。
-            // 只在 markdown 渲染时挂：纯文本不按表格排版，标签会与所见不一致。
-#if NET8_0_OR_GREATER
-            txt.SetTableTag(useMarkdown ? ChatMarkdown.FirstTableLine(item.Text) : -1);
-#else
-            txt.SetTableTag(-1);
-#endif
             // 每次绑到 markdown 都补一次重测：池化行复用时上一行的排版状态不算数，
             // 而 SetMarkdown 的换行往往晚于本次测量，行高停在偏小值就会把末尾正文裁掉。
             if (useMarkdown) owner.RequestRelayoutDeferred(this);
@@ -558,28 +575,104 @@ namespace ChatFlow
             HookActions(prose);
 
             //竖线：与 FCTB 的 LeftIndentLine 同位（LeftIndent-7，96DPI 像素）、同色（Silver）
-            var wrap = new Panel
-            {
-                Visible = false,
-                TabStop = false,
-                BackColor = owner.BackColor,
-            };
-            wrap.Paint += (_, e) =>
-            {
-                using var pen = new Pen(Color.Silver);
-                int lx = wrap.Width - 7;
-                e.Graphics.DrawLine(pen, lx, 0, lx, wrap.Height - 1);
-            };
+            // 表格标签就画在这条边条里（gutter 常被用来放行号，标签占同一位置，不在文本区浮动）
+            var wrap = new GutterTagPanel { BackColor = owner.BackColor };
             wrap.MouseUp += (_, e) =>
             {
                 if (e.Button == MouseButtons.Right)
                     owner.ShowChatMenu(Item, wrap.PointToScreen(e.Location));
             };
+            wrap.TagClicked += table => TableAppClicked?.Invoke(Item, table);
 
             Controls.Add(wrap);
             Controls.Add(prose);
             return new MarkdownBlock { Prose = prose, Wrap = wrap };
         }
+
+#if NET8_0_OR_GREATER
+        /// <summary>
+        /// 散文块里的表格标签：块内每张表在渲染后的文本里找到它的表头行，把标签矩形算进左侧边条。
+        /// 定位用表头第一格的可读文字（渲染后标记已被去掉），找不到就不挂——宁可不挂，也不挂到不是表格的地方。
+        /// </summary>
+        private void UpdateProseTableTags(MarkdownBlock block)
+        {
+            var panel = block.Wrap;
+            if (panel == null) return;
+            var tables = string.IsNullOrEmpty(block.ProseSource)
+                ? []
+                : ChatMarkdown.FindTables(block.ProseSource);
+            if (tables.Count == 0)
+            {
+                panel.SetTags(null);
+                return;
+            }
+
+            var prose = block.Prose;
+            int area = TableTagArea(panel.Width);
+            int size = Math.Min(Dip(TableTagSize), area);
+            if (size < 6)
+            {
+                panel.SetTags(null);
+                return;
+            }
+
+            var tags = new List<(Rectangle, string)>();
+            int searchFrom = 0;
+            foreach (var table in tables)
+            {
+                string anchor = ChatMarkdown.FirstCellText(table.Text);
+                if (string.IsNullOrEmpty(anchor)) continue;
+                var cells = ChatMarkdown.HeaderCells(table.Text);
+                int line = FindRenderedTable(prose, anchor, cells, searchFrom);
+                if (line < 0) continue;
+                searchFrom = line + 1;
+                int charIndex = prose.GetFirstCharIndexFromLine(line);
+                if (charIndex < 0) continue;
+                int top = prose.GetPositionFromCharIndex(charIndex).Y;
+                int height = Math.Min(size, Math.Max(6, prose.Font.Height));
+                tags.Add((new Rectangle(Math.Max(1, (area - size) / 2), top + Math.Max(0, (height - size) / 2), size, size),
+                    table.Text));
+            }
+            panel.SetTags(tags);
+        }
+
+        /// <summary>
+        /// 在渲染后的散文里认出某张表的表头行：从 <paramref name="startLine"/> 起找一行同时含该表表头各格文字的行，
+        /// 且它的下一行是渲染后的分隔线（只剩空格与短横）。找不到返回 -1。
+        /// 只按「第一格文字」找会把正文里恰好提到同一个词的地方当成表头（表格标签挂到不是表格的地方），
+        /// 这里用「整行表头各格 + 下一行分隔线」两道判据，宁可少挂也不挂错。
+        /// </summary>
+        private static int FindRenderedTable(MarkdownRowTextBox prose, string anchor, List<string> cells, int startLine)
+        {
+            if (cells == null || cells.Count == 0) cells = [anchor];
+            int count = prose.Lines.Length;
+            for (int i = Math.Max(0, startLine); i < count; i++)
+            {
+                string line = prose.Lines[i];
+                if (!line.Contains(anchor, StringComparison.Ordinal)) continue;
+                bool all = true;
+                foreach (string cell in cells)
+                    if (!line.Contains(cell, StringComparison.Ordinal)) { all = false; break; }
+                if (!all) continue;
+                if (i + 1 < count && IsRenderedSeparator(prose.Lines[i + 1])) return i;
+            }
+            return -1;
+        }
+
+        /// <summary>渲染后的表格分隔线行：只剩空格、短横与竖线（原样保留时），或只剩空格与短横（对齐填充后）。</summary>
+        private static bool IsRenderedSeparator(string line)
+        {
+            if (string.IsNullOrWhiteSpace(line)) return false;
+            bool dash = false;
+            foreach (char c in line)
+            {
+                if (c == '-') { dash = true; continue; }
+                if (c == ' ' || c == '\t' || c == '|' || c == ':') continue;
+                return false;
+            }
+            return dash;
+        }
+#endif
 
         private void RemoveBlockAt(int index)
         {
@@ -984,6 +1077,8 @@ namespace ChatFlow
                         block.Wrap.SetBounds(bodyX, stackY, Dip(FoldGutterWidth), h);
                         block.Prose.SetBounds(bodyX + Dip(FoldGutterWidth), stackY, proseW, h);
                         block.Wrap.BringToFront();
+                        // 表格标签：散文块里的表头行在左侧边条上挂小标签（位置按渲染后的行 y 算）
+                        UpdateProseTableTags(block);
                     }
                     block.Box.BringToFront();
                     stackY += h + Dip(4);
@@ -1018,13 +1113,121 @@ namespace ChatFlow
         {
             public RowTextBox Code;
             public MarkdownRowTextBox Prose;
-            public Panel Wrap;
+            public GutterTagPanel Wrap;
             /// <summary>散文段的 markdown 原文：宽度变了要按新宽度重排（见 LayoutContent）。</summary>
             public string ProseSource;
             public bool IsCode => Code != null;
             public Control Box => (Control)Code ?? Prose;
         }
 #endif
+    }
+
+    /// <summary>表格标签的图标：左侧边条（gutter）里的小表格，点击后宿主用 LoopApp 渲染该表。</summary>
+    internal static class TableTagIcon
+    {
+        /// <summary>在给定矩形里画一个表格图标（外框 + 表头分隔线 + 列分隔线）。</summary>
+        internal static void Draw(Graphics g, Rectangle r)
+        {
+            if (r.Width < 5 || r.Height < 5) return;
+            bool dark = ChatTheme.Current != null && ChatTheme.Current.Back.GetBrightness() < 0.5f;
+            using var fore = new Pen(dark ? Color.FromArgb(0x7A, 0xA8, 0xD8) : Color.FromArgb(0x4A, 0x6E, 0x96));
+            var old = g.SmoothingMode;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.DrawRectangle(fore, r.X, r.Y, r.Width - 1, r.Height - 1);
+            g.DrawLine(fore, r.X, r.Y + r.Height / 3, r.Right - 1, r.Y + r.Height / 3);
+            g.DrawLine(fore, r.X + r.Width / 3, r.Y + r.Height / 3, r.X + r.Width / 3, r.Bottom - 1);
+            g.SmoothingMode = old;
+        }
+    }
+
+    /// <summary>
+    /// 左侧边条（gutter）里的表格标签面板：markdown 散文块左侧那条 16 DIP 的竖线壳。
+    /// 表格标签只画在这里（不在文本区浮动），提示也只在标签矩形上出现。
+    /// </summary>
+    internal sealed class GutterTagPanel : Panel
+    {
+        private (Rectangle Rect, string Table)[] tags = [];
+        private bool hover;
+        private readonly ToolTip tip = new();
+
+        public event Action<string> TagClicked;
+        public event Action TagLeft;
+
+        public GutterTagPanel()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint
+                | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            TabStop = false;
+            Visible = false;
+        }
+
+        /// <summary>当前挂着的标签（客户区矩形 + 该表格原文）。</summary>
+        public void SetTags(IReadOnlyList<(Rectangle Rect, string Table)> next)
+        {
+            var list = next == null ? [] : next.Where(t => !t.Rect.IsEmpty).ToArray();
+            if (list.Length == tags.Length && list.SequenceEqual(tags)) return;
+            tags = list;
+            if (tags.Length == 0 && hover) { hover = false; tip.Hide(this); }
+            Invalidate();
+        }
+
+        private string HitTag(Point p)
+        {
+            foreach (var tag in tags)
+                if (tag.Rect.Contains(p)) return tag.Table;
+            return null;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            using var pen = new Pen(Color.Silver);
+            int lx = Width - 7;   // 与 FCTB 的 LeftIndentLine 同位、同色
+            if (lx > 0) e.Graphics.DrawLine(pen, lx, 0, lx, Height - 1);
+            foreach (var tag in tags) TableTagIcon.Draw(e.Graphics, tag.Rect);
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            bool on = HitTag(e.Location) != null;
+            if (on && !hover)
+            {
+                hover = true;
+                Cursor = Cursors.Hand;
+                tip.Show("点击用 LoopApp 渲染表格", this, e.X + 12, e.Y + 12, 3000);
+            }
+            else if (!on && hover)
+            {
+                hover = false;
+                Cursor = Cursors.Default;
+                tip.Hide(this);
+                TagLeft?.Invoke();
+            }
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (!hover) return;
+            hover = false;
+            Cursor = Cursors.Default;
+            tip.Hide(this);
+            TagLeft?.Invoke();
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left) return;
+            if (HitTag(e.Location) is { } table) TagClicked?.Invoke(table);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) tip.Dispose();
+            base.Dispose(disposing);
+        }
     }
 
     /// <FCTB 子类：滚轮全部转发父容器，禁止行内滚动/缩放。</summary>
@@ -1038,22 +1241,54 @@ namespace ChatFlow
         /// <summary>点击可点击链接（URL / 本地文件路径）后触发；宿主决定怎么处理。</summary>
         public event Action<ChatTextStyler.ChatLinkKind, string> LinkClicked;
 
-        /// <summary>点击表格标签（左侧 gutter 里画的小图标）后触发。</summary>
-        public event Action<int> TableTagClicked;
+        /// <summary>点击表格标签（左侧 gutter 里画的小标签）后触发；参数是该标签对应的表格 markdown 原文。</summary>
+        public event Action<string> TableTagClicked;
 
-        /// <summary>表格标签（小表格图标）绘在哪一行的 gutter；-1 = 没有。绘制在 PaintLine、命中在 MouseDown，同一坐标系。</summary>
-        public int TableTagLine { get; private set; } = -1;
+        /// <summary>挂了表格标签的位置：行号 + 该行的表格原文（一张表一个，都挂在表头行）。</summary>
+        private (int Line, string Table)[] tableTags = [];
 
-        /// <summary>把表格标签画到指定行的左侧 gutter（iLine<0 清掉）。坐标是控件客户区，绘制与命中同一出处。</summary>
-        public void SetTableTag(int iLine)
+        /// <summary>把表格标签画到这些行上（空 = 全部清掉）。</summary>
+        public void SetTableTags(IReadOnlyList<(int Line, string Table)> tags)
         {
-            if (TableTagLine == iLine) return;
-            TableTagLine = iLine;
+            var next = tags == null ? [] : tags.Where(t => t.Line >= 0).Distinct().ToArray();
+            if (next.Length == tableTags.Length && next.SequenceEqual(tableTags)) return;
+            tableTags = next;
             Invalidate();
+        }
+
+        /// <summary>单张表的旧入口。</summary>
+        public void SetTableTag(int iLine, string table = null) => SetTableTags(iLine < 0 ? null : [(iLine, table)]);
+
+        /// <summary>兼容旧只读属性：第一个标签所在行，没有则 -1。</summary>
+        public int TableTagLine => tableTags.Length > 0 ? tableTags[0].Line : -1;
+
+        /// <summary>gutter 里标签的矩形（客户区坐标）；该行没有标签返回空矩形。</summary>
+        internal Rectangle TableTagBounds(int iLine)
+        {
+            if (Array.FindIndex(tableTags, t => t.Line == iLine) < 0 || iLine >= LinesCount) return Rectangle.Empty;
+            int area = ChatMessageRow.TableTagArea(LeftIndent);
+            int size = Math.Min(ChatMessageRow.DipStatic(ChatMessageRow.TableTagSize, DeviceDpi), Math.Min(area, CharHeight));
+            if (size < 6) return Rectangle.Empty;
+            int y = PlaceToPoint(new FastColoredTextBoxNS.Types.Place(0, iLine)).Y + Math.Max(0, (CharHeight - size) / 2);
+            return new Rectangle(Math.Max(1, (area - size) / 2), y, size, size);
+        }
+
+        /// <summary>命中的标签对应的表格原文；没命中返回 null（只认标签矩形，不认整条 gutter）。</summary>
+        internal string TableTagAt(Point p)
+        {
+            foreach (var tag in tableTags)
+                if (TableTagBounds(tag.Line) is { IsEmpty: false } r && r.Contains(p)) return tag.Table;
+            return null;
         }
 
         /// <summary>右键请求菜单（参数为屏幕坐标）。</summary>
         public event Action<Point> ContextMenuRequested;
+
+        /// <summary>鼠标悬停在表格标签上时触发（参数：屏幕坐标）；宿主据此显示提示。</summary>
+        public event Action<Point> TableTagHovered;
+
+        /// <summary>鼠标离开表格标签时触发（宿主收起提示）。</summary>
+        public event Action TableTagLeft;
 
         /// <summary>true：滚轮滚动本控件自身（内容封顶时用）；false：转发给聊天容器。</summary>
         public bool ScrollSelf { get; set; }
@@ -1086,43 +1321,51 @@ namespace ChatFlow
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e); // FCTB 在这里处理折叠标记的展开/收起与链接点击
-            if (e.Button == MouseButtons.Left && TableTagLine >= 0 && TableTagHitTest(e.Location))
+            if (e.Button == MouseButtons.Left && TableTagAt(e.Location) is { } table)
             {
-                TableTagClicked?.Invoke(TableTagLine);
+                TableTagClicked?.Invoke(table);
                 return;
             }
             if (e.Button == MouseButtons.Left && e.X < LeftIndent)
                 FoldingToggled?.Invoke();
         }
 
-        /// <summary>表格标签的命中矩形：左侧 gutter（LeftIndent 内）且点在标签所在行上。
-        /// 行顶部与渲染同源（PlaceToPoint 的 Y：startY − 滚动量）。</summary>
-        private bool TableTagHitTest(Point p)
+        protected override void OnMouseMove(MouseEventArgs e)
         {
-            if (p.X < 0 || p.X >= LeftIndent || TableTagLine < 0) return false;
-            int top = PlaceToPoint(new FastColoredTextBoxNS.Types.Place(0, TableTagLine)).Y;
-            return p.Y >= top && p.Y < top + CharHeight;
+            base.OnMouseMove(e);
+            // 提示只挂在标签矩形上：gutter 其余位置与正文都不出提示（旧版把 tooltip 挂在整个控件上，
+            // 鼠标落在任何普通文字上都会弹出「用 LoopApp 渲染表格」的浮层）
+            bool onTag = TableTagAt(e.Location) != null;
+            if (onTag == tagHover) return;
+            tagHover = onTag;
+            Cursor = onTag ? Cursors.Hand : Cursors.IBeam;
+            if (onTag) TableTagHovered?.Invoke(PointToScreen(e.Location));
+            else TableTagLeft?.Invoke();
         }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (!tagHover) return;
+            tagHover = false;
+            TableTagLeft?.Invoke();
+        }
+
+        private bool tagHover;
 
         protected override void OnPaintLine(PaintLineEventArgs e)
         {
             base.OnPaintLine(e);
-            // 表格首行的左侧 gutter 画一个小表格图标：点击后宿主用 LoopApp 渲染这张表。
-            // 画在 OnPaintLine（每行回调，行 y 坐标现成），命中走 OnMouseDown 的 gutter 判定——两者坐标系一致。
-            if (e.LineIndex == TableTagLine && TableTagLine >= 0)
-            {
-                int size = Math.Max(10, (int)Math.Round(12 * DeviceDpi / 96f));
-                int x = Math.Max(2, (LeftIndent - size) / 2);
-                int y = e.LineRect.Y + Math.Max(0, (CharHeight - size) / 2);
-                var r = new Rectangle(x, y, size, size);
-                bool dark = ChatTheme.Current != null && ChatTheme.Current.Back.GetBrightness() < 0.5f;
-                using var fore = new Pen(dark ? Color.FromArgb(0x7A, 0xA8, 0xD8) : Color.FromArgb(0x4A, 0x6E, 0x96));
-                var g = e.Graphics;
-                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                g.DrawRectangle(fore, r.X, r.Y, r.Width - 1, r.Height - 1);                 // 外框
-                g.DrawLine(fore, r.X, r.Y + size / 3, r.Right - 1, r.Y + size / 3);         // 表头分隔线
-                g.DrawLine(fore, r.X + size / 3, r.Y + size / 3, r.X + size / 3, r.Bottom - 1); // 列分隔线
-            }
+            // 表头行的左侧 gutter 画一个小表格标签：点击后宿主用 LoopApp 渲染这张表。
+            // 画在 OnPaintLine（每行回调，行 y 坐标现成），命中走 TableTagAt 的同一矩形。
+            if (TableTagBounds(e.LineIndex) is not { IsEmpty: false } r) return;
+            bool dark = ChatTheme.Current != null && ChatTheme.Current.Back.GetBrightness() < 0.5f;
+            using var fore = new Pen(dark ? Color.FromArgb(0x7A, 0xA8, 0xD8) : Color.FromArgb(0x4A, 0x6E, 0x96));
+            var g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.DrawRectangle(fore, r.X, r.Y, r.Width - 1, r.Height - 1);                     // 外框
+            g.DrawLine(fore, r.X, r.Y + r.Height / 3, r.Right - 1, r.Y + r.Height / 3);      // 表头分隔线
+            g.DrawLine(fore, r.X + r.Width / 3, r.Y + r.Height / 3, r.X + r.Width / 3, r.Bottom - 1); // 列分隔线
         }
 
         protected override void OnMouseUp(MouseEventArgs e)

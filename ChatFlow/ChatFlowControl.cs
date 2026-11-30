@@ -2248,7 +2248,7 @@ public sealed class ChatLinkClickedEventArgs : EventArgs
         public string Target { get; }
     }
 
-    /// <summary>点击 markdown 表格标签：携带所在条目与该条正文（宿主从中提取表格生成 LoopApp）。</summary>
+    /// <summary>点击 markdown 表格标签：携带所在条目与被点的那张表的 markdown 原文（宿主据此生成 LoopApp）。</summary>
     public sealed class ChatTableAppClickedEventArgs : EventArgs
     {
         public ChatTableAppClickedEventArgs(ChatFlowItem item, string text)
@@ -2259,7 +2259,7 @@ public sealed class ChatLinkClickedEventArgs : EventArgs
 
         public ChatFlowItem Item { get; }
 
-        /// <summary>所在条目的正文全文（含表格 markdown 原文）。</summary>
+        /// <summary>被点击的那张表的 markdown 原文（一条正文里有多张表时只回传被点的那张）。</summary>
         public string Text { get; }
     }
 
