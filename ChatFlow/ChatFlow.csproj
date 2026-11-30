@@ -9,9 +9,22 @@
     <LangVersion>13</LangVersion>
     <RootNamespace>ChatFlow</RootNamespace>
     <AssemblyName>ChatFlow</AssemblyName>
-    <Version>0.1.62</Version>
+    <Version>0.1.63</Version>
     <NoWarn>WFO1000</NoWarn>
+    <Authors>Xiaoyuvax</Authors>
+    <Description>WinForms virtualized chat / streaming view: only the rows near the viewport are instantiated and off-screen rows are pooled, so long conversations and high-frequency token streaming stay smooth. Markdown rendering, thinking and tool-call trace, clickable links, turn-level selection, theme seam.</Description>
+    <PackageProjectUrl>https://github.com/xiaoyuvax/ChatFlow</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/xiaoyuvax/ChatFlow</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageLicenseFile>LICENSE</PackageLicenseFile>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageTags>winform;control;chat;streaming;markdown;virtualization;CJK</PackageTags>
   </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="..\README.md" Pack="true" PackagePath="\" />
+    <None Include="..\LICENSE" Pack="true" PackagePath="\" />
+  </ItemGroup>
 
   <!-- FCTB 是临时组件：检出在就用同级源码（与 components.json 的 fctb 条目对应，由 SourceSync 检出、由 Loop 迭代），
        检出不在就退回 NuGet 包。包号由 OpenLoop 迭代时按 nuget.org 上 >= 参考版本的最新版注入
