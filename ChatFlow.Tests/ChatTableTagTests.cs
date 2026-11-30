@@ -175,6 +175,95 @@ namespace ChatFlow.Tests
             }
         }
 
+        /// <summary>三张表：每张的标签 Y 都要对准它自己的表头行（回归：倒数第二张错开）。</summary>
+        [StaFact]
+        public void ProseTags_ThreeTables_AllAlignToTheirHeader()
+        {
+            using var flow = new ChatFlowControl();
+            using var row = new ChatMessageRow(flow);
+            using var font = new Font("Microsoft YaHei UI", 9.75F);
+            using var host = new WF.Form { Size = new Size(1000, 800) };
+            host.Controls.Add(row);
+            host.Show();
+            try
+            {
+                row.Width = 900;
+                row.Height = 780;
+                string text = "| A | B |\n| --- | --- |\n| 1 | 2 |\n\n中间段\n\n| C | D |\n|---|---|\n| 3 | 4 |\n\n再一段\n\n| E | F |\n|---|---|\n| 5 | 6 |\n";
+                var turn = new ChatTurn
+                {
+                    User = new ChatMessage("user", "hi"),
+                    Assistant = new ChatMessage("assistant", text),
+                };
+                row.Bind(new ChatFlowItem(turn, ChatFlowItemKind.Assistant), font, 900);
+                row.Remeasure();
+
+                var wrap = Assert.IsType<GutterTagPanel>(row.MarkdownWrap);
+                var tags = TagsOf(wrap);
+                Assert.Equal(3, tags.Length);
+
+                var prose = (CDS.Markdown.MarkdownTextBox)row.MarkdownBox;
+                int h1 = LineOf(prose, "A", "B");
+                int h2 = LineOf(prose, "C", "D");
+                int h3 = LineOf(prose, "E", "F");
+                Assert.True(h1 >= 0 && h2 >= 0 && h3 >= 0);
+
+                int t1 = prose.GetPositionFromCharIndex(prose.GetFirstCharIndexFromLine(h1)).Y;
+                int t2 = prose.GetPositionFromCharIndex(prose.GetFirstCharIndexFromLine(h2)).Y;
+                int t3 = prose.GetPositionFromCharIndex(prose.GetFirstCharIndexFromLine(h3)).Y;
+                Assert.InRange(tags[0].Rect.Y, t1 - 2, t1 + prose.Font.Height);
+                Assert.InRange(tags[1].Rect.Y, t2 - 2, t2 + prose.Font.Height);
+                Assert.InRange(tags[2].Rect.Y, t3 - 2, t3 + prose.Font.Height);
+            }
+            finally
+            {
+                host.Hide();
+            }
+        }
+
+        /// <summary>宽表（列超宽触发换行）+ 窄表：标签 Y 必须对准各自的表头行（回归：宽表错开）。</summary>
+        [StaFact]
+        public void ProseTags_WideTable_AlignsToWrappedHeader()
+        {
+            using var flow = new ChatFlowControl();
+            using var row = new ChatMessageRow(flow);
+            using var font = new Font("Microsoft YaHei UI", 9.75F);
+            using var host = new WF.Form { Size = new Size(1000, 800) };
+            host.Controls.Add(row);
+            host.Show();
+            try
+            {
+                row.Width = 620;   // 窄行，逼宽表折行
+                row.Height = 780;
+                string text = "| 一个非常非常长的列名用来测试换行 | 第二列也很长很长 |\n| --- | --- |\n| 值一 | 值二 |\n\n| C | D |\n|---|---|\n| 3 | 4 |\n";
+                var turn = new ChatTurn
+                {
+                    User = new ChatMessage("user", "hi"),
+                    Assistant = new ChatMessage("assistant", text),
+                };
+                row.Bind(new ChatFlowItem(turn, ChatFlowItemKind.Assistant), font, 900);
+                row.Remeasure();
+
+                var wrap = Assert.IsType<GutterTagPanel>(row.MarkdownWrap);
+                var tags = TagsOf(wrap);
+                Assert.Equal(2, tags.Length);
+
+                var prose = (CDS.Markdown.MarkdownTextBox)row.MarkdownBox;
+                int h1 = LineOf(prose, "一个非常非常长的列名用来测试换行", "第二列");
+                int h2 = LineOf(prose, "C", "D");
+                Assert.True(h1 >= 0 && h2 >= 0);
+
+                int t1 = prose.GetPositionFromCharIndex(prose.GetFirstCharIndexFromLine(h1)).Y;
+                int t2 = prose.GetPositionFromCharIndex(prose.GetFirstCharIndexFromLine(h2)).Y;
+                Assert.InRange(tags[0].Rect.Y, t1 - 2, t1 + prose.Font.Height * 2);
+                Assert.InRange(tags[1].Rect.Y, t2 - 2, t2 + prose.Font.Height);
+            }
+            finally
+            {
+                host.Hide();
+            }
+        }
+
         private static (Rectangle Rect, string Table)[] TagsOf(GutterTagPanel wrap)
             => ((Rectangle, string)[])typeof(GutterTagPanel)
                 .GetField("tags", BindingFlags.NonPublic | BindingFlags.Instance)

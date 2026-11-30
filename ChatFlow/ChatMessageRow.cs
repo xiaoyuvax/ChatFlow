@@ -590,6 +590,14 @@ namespace ChatFlow
         }
 
 #if NET8_0_OR_GREATER
+        /// <summary>重算所有 markdown 散文块的表格标签（markdown 重排完成后由宿主调用；坐标系必须用当前排版）。</summary>
+        internal void RefreshTableTags()
+        {
+            foreach (var block in _blocks)
+                if (!block.IsCode && block.Wrap != null)
+                    UpdateProseTableTags(block);
+        }
+
         /// <summary>
         /// 散文块里的表格标签：块内每张表在渲染后的文本里找到它的表头行，把标签矩形算进左侧边条。
         /// 定位用表头第一格的可读文字（渲染后标记已被去掉），找不到就不挂——宁可不挂，也不挂到不是表格的地方。

@@ -1256,6 +1256,10 @@ namespace ChatFlow
                 var item = row.Item;
                 if (IsDisposed || suspendRendering || item == null) return;
                 int height = row.Remeasure(recalcCode: false);
+                // 表格标签依赖渲染后的行坐标：markdown 重排完成后即使行高没变，
+                // 标签位置也必须按当前排版重算（滚动降级 FCTB→markdown 升级时，同步 LayoutContent
+                // 算到的是旧坐标，ContentsResized 是异步的；高度没变就跳过会把标签留在错位处）。
+                row.RefreshTableTags();
                 if (heightCache.TryGetValue(item, out int cached) && height == cached) return;
                 RequestRelayout(row);
             }));
