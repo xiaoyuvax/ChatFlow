@@ -23,6 +23,13 @@ namespace ChatFlow
         public Dictionary<string, byte[]> Attachments { get; set; }
     }
 
+    /// <summary>一轮运行期间插进来的宿主消息（后台回调等）：只用于显示，不进模型上下文（正文已在 transcript 里）。</summary>
+    public sealed class ChatNote
+    {
+        public string Text { get; set; }
+        public string Kind { get; set; }
+    }
+
     /// <summary>
     /// 一次问答回话（用户消息 + 助手回复），配对选中/删除等操作以此为原子单位。
     /// 助手正文之外的辅助文本（推理过程、工具调用轨迹）进入 Thinking 区：
@@ -84,6 +91,14 @@ namespace ChatFlow
         /// <summary>自动提示的来源（collab / mention / puppet / other）：折叠头据此标来源，空 = 未分类。</summary>
         [JsonIgnore]
         public string NoticeKind { get; set; } = string.Empty;
+
+        /// <summary>这一轮中途插进来的宿主消息（后台回调 / 同伴播报）：每条折成一行、淡黄底显示。</summary>
+        [JsonIgnore]
+        public List<ChatNote> Notes { get; set; } = [];
+
+        /// <summary>轮内宿主消息各自的展示条目（按正文缓存）：重建后点开的提示不又收回去，滚动锚点也还认得。</summary>
+        [JsonIgnore]
+        internal Dictionary<string, ChatTurn> NoteViews { get; } = new();
 
         /// <summary>被用户的「立即」消息顶替（不是停止）：收尾时不补「（已停止）」之类占位文案。</summary>
         [JsonIgnore]

@@ -744,6 +744,20 @@ namespace ChatFlow
             ThinkingExpanded = turn.ThinkingExpanded
         };
 
+        /// <summary>轮内的宿主消息（后台回调）单独成一条，样式与宿主提示一致。</summary>
+        internal static ChatTurn NoteTurn(ChatTurn turn, ChatNote note)
+        {
+            // 缓存那一轮：重建后点开的回调不会又收回去（与 HostTurn 同一口径）
+            string key = note.Text ?? "";
+            if (turn.NoteViews.TryGetValue(key, out var view)) return view;
+            return turn.NoteViews[key] = new ChatTurn
+            {
+                User = new ChatMessage("user", key),
+                Notice = true,
+                NoticeKind = string.IsNullOrWhiteSpace(note.Kind) ? "background" : note.Kind
+            };
+        }
+
         private void RebuildItems()
         {
             if (suspendRendering) { renderDirty = true; return; }
@@ -774,6 +788,9 @@ namespace ChatFlow
                         lastMessage = new ChatFlowItem(turn, ChatFlowItemKind.User);
                         items.Add(lastMessage);
                     }
+                    // 轮内插进来的宿主消息（后台回调等）：紧跟用户消息单独成行，不混进工具行
+                    foreach (var note in turn.Notes ?? [])
+                        items.Add(new ChatFlowItem(NoteTurn(turn, note), ChatFlowItemKind.User));
                     // 流式回合：正文/思考一有内容才出助手条；两者都没有时不占位，把位置留给末尾指示行
                     if (turn.Assistant != null || turn.Streaming)
                     {
@@ -1256,10 +1273,12 @@ namespace ChatFlow
                 var item = row.Item;
                 if (IsDisposed || suspendRendering || item == null) return;
                 int height = row.Remeasure(recalcCode: false);
+#if NET8_0_OR_GREATER
                 // 表格标签依赖渲染后的行坐标：markdown 重排完成后即使行高没变，
                 // 标签位置也必须按当前排版重算（滚动降级 FCTB→markdown 升级时，同步 LayoutContent
                 // 算到的是旧坐标，ContentsResized 是异步的；高度没变就跳过会把标签留在错位处）。
                 row.RefreshTableTags();
+#endif
                 if (heightCache.TryGetValue(item, out int cached) && height == cached) return;
                 RequestRelayout(row);
             }));
@@ -1486,9 +1505,8 @@ namespace ChatFlow
                             if (item.Kind == ChatFlowItemKind.Assistant
                                 && !thinkingTouched.Contains((item.Turn, item.Phase)))
                                 item.ForceThinkingCollapsed = true;
-                            ChatTextStyler.CollapseCodeBlocksByDefault = true;
                         }
-                        else ChatTextStyler.CollapseCodeBlocksByDefault = false;
+                        item.ForceCodeCollapsed = ColdLoadMode;
                         row = AcquireRow();
                         int measured = row.Bind(item, chatFont, rowWidth);
                         measuredItems.Add(item);   // 真实渲染量过了，后续校正不必再重测
@@ -2436,6 +2454,8 @@ public sealed class ChatLinkClickedEventArgs : EventArgs
             "puppet" => "Puppet 动作",
             // 壳自己塞进来的开场指令（如「让Agent辅助我配置」）：不是用户敲的
             "host" => "宿主提示",
+            // 轮内回调的正文首行自带【后台回调】标签，标题直接用首行
+            "background" => "",
             // 用户反馈（/complain、/debug）正文自带 [用户反馈] 标签，标题直接用首行
             "feedback" => "",
             _ => "协作提示"
@@ -2456,6 +2476,9 @@ public sealed class ChatLinkClickedEventArgs : EventArgs
 
         /// <summary>本次浏览里被强制折叠（向上回溯时新填出的历史行）：只影响显示，不改数据侧记录。</summary>
         internal bool ForceThinkingCollapsed { get; set; }
+
+        /// <summary>冷加载历史时正文里的围栏代码块也默认收起（按行项记，不用全局静态：避免跨会话/跨标签串味）。</summary>
+        internal bool ForceCodeCollapsed { get; set; }
 
         /// <summary>思考区是否展开（数据侧持有，跨重建保留；null=未交互按时间线有无决定：
         /// 有时间线（思维与工具交替）默认展开，否则看不到交错过程；纯推理仍折叠）。</summary>

@@ -309,5 +309,21 @@ namespace ChatFlow.Tests
                 item.ThinkingHeaderText);
             Assert.False(item.ThinkingExpanded);   // 默认收起，与其它自动提示一致
         }
+
+        [Fact]
+        public void Note_RendersAsCollapsedHostLine_WithoutDuplicateLabel()
+        {
+            var turn = new ChatTurn { User = new ChatMessage("user", "u") };
+            var item = new ChatFlowItem(ChatFlowControl.NoteTurn(turn, new ChatNote
+            {
+                Text = "【后台回调】dotnet build src/App\n已结束：exit=0，用时 15 秒（PID 28384）。",
+                Kind = "background"
+            }), ChatFlowItemKind.User);
+            Assert.True(item.Notice);                                  // 淡黄底、折叠成一行
+            Assert.Equal("【后台回调】dotnet build src/App", item.ThinkingHeaderText);   // 正文首行自带标签，不重复加「协作提示」
+            Assert.Equal(string.Empty, item.Text);                     // 正文区留空，全文在折叠区
+            Assert.Contains("exit=0", item.ThinkingText);
+            Assert.False(item.ThinkingExpanded);
+        }
     }
 }

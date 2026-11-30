@@ -330,7 +330,7 @@ namespace ChatFlow
             if (useMarkdown)
             {
 #if NET8_0_OR_GREATER
-                if (bodyChanged) BindMarkdownSegments(item.Text, font, _bodyWidth, accentBody);
+                if (bodyChanged) BindMarkdownSegments(item.Text, font, _bodyWidth, accentBody, item.ForceCodeCollapsed);
 #endif
             }
             else
@@ -399,7 +399,7 @@ namespace ChatFlow
                 var folds = ChatTextStyler.CaptureFolds(txtThinking);
                 txtThinking.SetFontPreserveZoom(GetThinkingFont(font));
                 txtThinking.SetTextCaretEnd(item.ThinkingText);
-                ChatTextStyler.ApplyThinking(txtThinking, item.ThinkingText, folds);
+                ChatTextStyler.ApplyThinking(txtThinking, item.ThinkingText, folds, item.ForceCodeCollapsed);
                 txtThinking.ContextMenuStrip = owner.ContextMenuStrip;
                 _thinkingRerenderedAt = Environment.TickCount64;
                 _thinkingRenderedLength = item.ThinkingText.Length;
@@ -481,7 +481,8 @@ namespace ChatFlow
 #if NET8_0_OR_GREATER
         /// <summary>markdown 模式绑定：散文与围栏代码段按原文顺序各成一块，散文交给 MarkdownTextBox，
         /// 代码交给等宽 FCTB（按语言高亮）。块按索引池化复用，块类型变了才重建。</summary>
-        private void BindMarkdownSegments(string text, Font font, int bodyWidth, bool accentBody = false)
+        private void BindMarkdownSegments(string text, Font font, int bodyWidth, bool accentBody = false,
+            bool collapseCode = false)
         {
             var segments = ChatMarkdown.SplitSegments(text);
             while (_blocks.Count > segments.Count) RemoveBlockAt(_blocks.Count - 1);
@@ -508,7 +509,7 @@ namespace ChatFlow
                     box.Text = content;
                     box.NeedRecalc(true, true);
                     // 冷加载历史：markdown 正文里的代码块也默认收起（正文块走 markdown 渲染，不经 ApplyBody 的折叠路径）
-                    if (ChatTextStyler.CollapseCodeBlocksByDefault
+                    if (collapseCode
                         && content.Split('\n').Length > ChatTextStyler.MinCodeBlockContentLinesToCollapse)
                         ChatTextStyler.TryCollapse(box, 0);
                 }
@@ -807,7 +808,7 @@ namespace ChatFlow
                 _binding = true;
                 var folds = ChatTextStyler.CaptureFolds(txtThinking);
                 txtThinking.SetTextCaretEnd(thinkingText);
-                ChatTextStyler.ApplyThinking(txtThinking, thinkingText, folds);
+                ChatTextStyler.ApplyThinking(txtThinking, thinkingText, folds, Item.ForceCodeCollapsed);
                 _binding = false;
             }
             LayoutContent();

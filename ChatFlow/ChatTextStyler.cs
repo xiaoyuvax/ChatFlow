@@ -348,7 +348,8 @@ namespace ChatFlow
         }
 
         /// <summary>思考区样式（工具调用/结果/输出行、附件标题、🧠 标记 + 结构化折叠）。text 为 null/空时仅清空。</summary>
-        public static void ApplyThinking(RowTextBox box, string text, FoldSnapshot keepFolds = null)
+        public static void ApplyThinking(RowTextBox box, string text, FoldSnapshot keepFolds = null,
+            bool collapseCodeBlocks = false)
         {
             EnsureStyles();
             if (box == null || box.IsDisposed) return;
@@ -378,7 +379,7 @@ namespace ChatFlow
                 ApplyCodeBlockFolding(box, text, collapseByDefault: false);
                 ApplyBlockquoteFolding(box, text);
                 ApplyBraceBlockFolding(box, text); // 工具输出里的裸 JSON 默认折叠（省空间）
-                if (CollapseCodeBlocksByDefault) CollapseAllMarkedFences(box, text);   // 冷加载历史：长代码块再收一层
+                if (collapseCodeBlocks) CollapseAllMarkedFences(box, text);   // 冷加载历史：长代码块再收一层（由行项决定，不用全局静态）
                 RestoreFolds(box, keepFolds);   // 用户手动折/展开过的块保持原状（重渲染不改变折叠状态）
             }
             catch
@@ -483,16 +484,13 @@ namespace ChatFlow
                 // 起点已被别的块占用（嵌套）：不再叠一层标记，避免折叠区间互相吞
                 if (startLine < box.LinesCount && !string.IsNullOrEmpty(box[startLine].FoldingStartMarker)) continue;
                 MarkFold(box, startLine, endLine);
-                if (!collapseByDefault && !CollapseCodeBlocksByDefault) continue;
+                if (!collapseByDefault) continue;
                 string span = text[matches[i].Index..(matches[i + 1].Index + matches[i + 1].Length)];
                 if (HasLanguageBracket(span)) continue;   // 提示词括号段：留折叠标记但不自动收起
                 if (endLine - startLine - 1 >= MinCodeBlockContentLinesToCollapse)
                     TryCollapse(box, startLine);
             }
         }
-
-        /// <summary>冷加载轮次（打开历史会话）：正文里的围栏代码块不管长短一律默认收起，降低历史渲染量。</summary>
-        public static bool CollapseCodeBlocksByDefault = false;
 
         /// <summary>连续 &gt; 引用块：留可手动折叠的标记，默认展开。</summary>
         private static void ApplyBlockquoteFolding(RowTextBox box, string text)
