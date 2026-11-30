@@ -804,5 +804,33 @@ namespace ChatFlow.Tests
             Assert.Equal(VisibleState.Visible, box.GetVisibleState(1));
             Assert.Equal(VisibleState.Visible, box.GetVisibleState(2));
         }
+
+        /// <summary>崩溃回归：冷加载 markdown 代码块路径裸调 CollapseFoldingBlock(0)，在无折叠标记时
+        /// 抛 ArgumentOutOfRangeException(iLine)，把 WinForms UI 线程炸掉（11-29/11-30 多次「未处理界面异常」）。
+        /// 修复后改走守卫式 TryCollapse：无标记/行号越界一律静默跳过，不抛异常、不影响文本显示。</summary>
+        [StaFact]
+        public void TryCollapse_NoMarker_DoesNotThrow()
+        {
+            // 无折叠标记的普通代码文本：TryCollapse 必须静默跳过
+            using var box = NewBox();
+            box.Text = "line1\nline2\nline3\nline4\nline5\nline6";
+            var ex = Record.Exception(() => ChatTextStyler.TryCollapse(box, 0));
+            Assert.Null(ex);
+            Assert.Equal(VisibleState.Visible, box.GetVisibleState(0));
+
+            // 行号越界同样静默
+            var ex2 = Record.Exception(() => ChatTextStyler.TryCollapse(box, 999));
+            Assert.Null(ex2);
+
+            // 有标记时正常收起（行为保持）
+            using var fenced = NewBox();
+            string text = "前文\n```json\n{\n  \"a\": 1,\n  \"b\": 2\n}\n```\n后文";
+            fenced.Text = text;
+            ChatTextStyler.ApplyBody(fenced, text);
+            Assert.Equal(VisibleState.StartOfHiddenBlock, fenced.GetVisibleState(1));
+            var ex3 = Record.Exception(() => ChatTextStyler.TryCollapse(fenced, 1));
+            Assert.Null(ex3);
+            Assert.Equal(VisibleState.StartOfHiddenBlock, fenced.GetVisibleState(1));
+        }
     }
 }

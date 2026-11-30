@@ -703,7 +703,7 @@ namespace ChatFlow
         }
 
         /// <summary>默认收起指定起始行的折叠块（无标记/行号越界时静默跳过，不影响文本显示）。</summary>
-        private static void TryCollapse(RowTextBox box, int startLine)
+        internal static void TryCollapse(RowTextBox box, int startLine)
         {
             try
             {
