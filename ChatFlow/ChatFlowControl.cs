@@ -49,6 +49,10 @@ namespace ChatFlow
         private Font chatFont = new("Microsoft YaHei UI", 9F);
         private bool autoScrollToEnd = true;
 
+        /// <summary>限流状态：末尾「工作中…」指示行据此换成「限流中…」（换底色、带悬停提示）。</summary>
+        private bool throttleActive;
+        private string throttleHint = "";
+
         /// <summary>页面不在前台：只收数据，不做布局、行绑定与 markdown 重排。</summary>
         private bool suspendRendering;
         private bool renderDirty;
@@ -178,6 +182,23 @@ namespace ChatFlow
 
         public IReadOnlyList<ChatSurvey> Surveys => surveys;
 
+        /// <summary>点了限流标签（只在限流中触发）：宿主弹「跳过限流 5/10/30 分钟」菜单。</summary>
+        public event EventHandler ThinkingClicked;
+
+        /// <summary>限流状态：把末尾「工作中…」指示行换成「限流中…」（换底色、带悬停提示），false 恢复。</summary>
+        public void SetThinkingThrottle(bool active, string hint)
+        {
+            string next = hint ?? "";
+            if (throttleActive == active && string.Equals(throttleHint, next, StringComparison.Ordinal)) return;
+            throttleActive = active;
+            throttleHint = next;
+            foreach (var row in thinkingRows.Values)
+            {
+                row.Throttled = active;
+                row.Hint = next;
+            }
+        }
+
         /// <summary>设置可点击导航条目（图标 + 标题）。</summary>
         public void SetLinks(IEnumerable<ChatLink> value)
         {
@@ -289,6 +310,8 @@ namespace ChatFlow
                     flashPulse.Stop();
                     return;
                 }
+                // 暂停期间的尺寸变化不必再走一遍 debounce：下面 RebuildItems 直接按当前宽度重测
+                resizeDebounce?.Stop();
                 autoScrollToEnd = true;
                 // 暂停期间攒下的整表重建/重排一次跑完：同样先纯文本出帧、markdown 延迟补齐，
                 // 否则切回标签页/展开侧栏的第一帧要等全屏 markdown 渲染完才出现。
@@ -1425,10 +1448,13 @@ namespace ChatFlow
                             if (thinking == null)
                             {
                                 thinking = new ChatThinkingRow { Visible = true };
+                                thinking.Clicked += (_, e) => ThinkingClicked?.Invoke(this, e);
                                 Controls.Add(thinking);
                             }
                             thinkingRows[item] = thinking;
                         }
+                        thinking.Throttled = throttleActive;
+                        thinking.Hint = throttleHint;
                         int measuredThinking = thinking.Bind(rowWidth);
                         if (measuredThinking != cached)
                         {
@@ -1963,6 +1989,9 @@ namespace ChatFlow
         {
             base.OnResize(e);
             if (inLayout) return;
+            // 宿主把渲染挂着（平铺视图正在改方块布局）：宽度一会儿还会变，现在按旧宽度重测一遍纯属白做。
+            // 恢复时 SuspendRendering=false 会整表重建 + ClearHeights，按最终宽度重测。
+            if (suspendRendering) { renderDirty = true; return; }
             // 宽度变化会改变换行 → 旧高度全部失效。释放已实例化行强制按新宽度重新 Bind 测量，
             // 否则残留旧高度/仅用估算，宽高不匹配会在底部留下大片空白（要向上滚才看得到文字）。
             // 拖动窗口边缘时 OnResize 每像素一次，每次都全量释放+重排会让拖动本身卡顿；
@@ -1974,6 +2003,8 @@ namespace ChatFlow
                 {
                     resizeDebounce.Stop();
                     if (IsDisposed || inLayout) return;
+                    // 宿主正把渲染挂着（平铺视图改方块布局）：恢复时按最终宽度整表重建，这里别白测一遍
+                    if (suspendRendering) { renderDirty = true; return; }
                     // 宽度变了要重测一屏行：markdown 散文块 0.3ms/字符、代码块 FCTB 整段重算，
                     // 逐行渲染就是「打开等待秒级」的主因。先按纯文本出帧（每行几毫秒），
                     // 180ms 后 UpgradeMarkdownRows 只把可见行补成 markdown。

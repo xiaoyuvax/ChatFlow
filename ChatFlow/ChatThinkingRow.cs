@@ -9,11 +9,51 @@ namespace ChatFlow
     internal sealed class ChatThinkingRow : Control
     {
         internal const int RowHeightDip = 40;
-        private const string IndicatorText = "工作中…";
+        private const string WorkingText = "工作中…";
+        private const string ThrottledText = "限流中…";
+        private static readonly Color ThrottleAccent = Color.FromArgb(0xD9, 0x7A, 0x1A);
 
         private readonly System.Windows.Forms.Timer spin = new() { Interval = 55 };
         private readonly Font font = new("Microsoft YaHei UI", 9F);
+        private readonly ToolTip hint = new() { InitialDelay = 300, ReshowDelay = 100 };
+        private string hintText = "";
+        private bool throttled;
         private int angle;
+
+        /// <summary>限流生效：文案换成「限流中…」、底色换成警示色，可点击弹出跳过菜单。</summary>
+        public bool Throttled
+        {
+            get => throttled;
+            set
+            {
+                if (throttled == value) return;
+                throttled = value;
+                Cursor = value ? Cursors.Hand : Cursors.Default;
+                Invalidate();
+            }
+        }
+
+        /// <summary>悬停提示（限流规则与当前剩余配额）。</summary>
+        public string Hint
+        {
+            get => hintText;
+            set
+            {
+                string next = value ?? "";
+                if (string.Equals(hintText, next, StringComparison.Ordinal)) return;
+                hintText = next;
+                hint.SetToolTip(this, hintText);
+            }
+        }
+
+        /// <summary>点击限流标签：宿主弹「跳过限流 5/10/30 分钟」菜单。</summary>
+        public event EventHandler Clicked;
+
+        protected override void OnClick(EventArgs e)
+        {
+            base.OnClick(e);
+            if (throttled) Clicked?.Invoke(this, e);
+        }
 
         public ChatThinkingRow()
         {
@@ -49,23 +89,24 @@ namespace ChatFlow
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            Color accent = ChatTheme.Current?.Accent ?? Color.FromArgb(0x16, 0x77, 0xFF);
-            Color fore = ChatTheme.Current?.ForeDim ?? Color.FromArgb(0x5F, 0x6E, 0x7E);
+            Color accent = throttled ? ThrottleAccent : ChatTheme.Current?.Accent ?? Color.FromArgb(0x16, 0x77, 0xFF);
+            Color fore = throttled ? ThrottleAccent : ChatTheme.Current?.ForeDim ?? Color.FromArgb(0x5F, 0x6E, 0x7E);
+            string label = throttled ? ThrottledText : WorkingText;
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
 
             int pad = S(10);
             int icon = S(14);
             int gap = S(8);
-            Size text = TextRenderer.MeasureText(g, IndicatorText, font, Size.Empty, TextFormatFlags.NoPadding);
+            Size text = TextRenderer.MeasureText(g, label, font, Size.Empty, TextFormatFlags.NoPadding);
             int pillHeight = S(28);
             int pillWidth = pad * 2 + icon + gap + text.Width;
             int left = S(12);
             int top = Math.Max(0, (Height - pillHeight) / 2);
 
-            // 淡色胶囊底：让指示条在深浅主题上都不会“浮”在正文里
+            // 淡色胶囊底：让指示条在深浅主题上都不会“浮”在正文里；限流时换成警示色
             using (var path = Rounded(new Rectangle(left, top, pillWidth, pillHeight), pillHeight / 2))
-            using (var fill = new SolidBrush(Color.FromArgb(16, accent)))
+            using (var fill = new SolidBrush(Color.FromArgb(throttled ? 40 : 16, accent)))
                 g.FillPath(fill, path);
 
             // 旋转弧线：浅色轨道 + 加粗高亮弧，弧端圆头
@@ -83,7 +124,7 @@ namespace ChatFlow
                 g.DrawArc(arc, circle, angle, 110);
             }
 
-            TextRenderer.DrawText(g, IndicatorText, font,
+            TextRenderer.DrawText(g, label, font,
                 new Rectangle(left + pad + icon + gap, top, text.Width + 2, pillHeight), fore,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
         }
@@ -95,6 +136,7 @@ namespace ChatFlow
                 spin.Stop();
                 spin.Dispose();
                 font.Dispose();
+                hint.Dispose();
             }
             base.Dispose(disposing);
         }
