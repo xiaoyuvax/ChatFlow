@@ -1134,17 +1134,21 @@ namespace ChatFlow
     /// <summary>表格标签的图标：左侧边条（gutter）里的小表格，点击后宿主用 LoopApp 渲染该表。</summary>
     internal static class TableTagIcon
     {
-        /// <summary>在给定矩形里画一个表格图标（外框 + 表头分隔线 + 列分隔线）。</summary>
+        /// <summary>在给定矩形里画一个实心表格图标（底色块 + 浅色表头分隔线与列分隔线），小尺寸下比细线框清楚。</summary>
         internal static void Draw(Graphics g, Rectangle r)
         {
-            if (r.Width < 5 || r.Height < 5) return;
+            if (r.Width < 6 || r.Height < 6) return;
             bool dark = ChatTheme.Current != null && ChatTheme.Current.Back.GetBrightness() < 0.5f;
-            using var fore = new Pen(dark ? Color.FromArgb(0x7A, 0xA8, 0xD8) : Color.FromArgb(0x4A, 0x6E, 0x96));
+            var fill = dark ? Color.FromArgb(0x7A, 0xA8, 0xD8) : Color.FromArgb(0x4A, 0x6E, 0x96);
+            var line = ChatTheme.Current?.Back ?? (dark ? Color.FromArgb(0x1E, 0x24, 0x2C) : Color.White);
             var old = g.SmoothingMode;
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            g.DrawRectangle(fore, r.X, r.Y, r.Width - 1, r.Height - 1);
-            g.DrawLine(fore, r.X, r.Y + r.Height / 3, r.Right - 1, r.Y + r.Height / 3);
-            g.DrawLine(fore, r.X + r.Width / 3, r.Y + r.Height / 3, r.X + r.Width / 3, r.Bottom - 1);
+            using (var brush = new SolidBrush(fill)) g.FillRectangle(brush, r);
+            int w = Math.Max(1, r.Height / 8);
+            using var pen = new Pen(line, w);
+            int hdr = r.Y + r.Height * 2 / 5;
+            g.DrawLine(pen, r.X + w / 2, hdr, r.Right - w / 2, hdr);
+            g.DrawLine(pen, r.X + r.Width / 2, hdr, r.X + r.Width / 2, r.Bottom - w / 2);
             g.SmoothingMode = old;
         }
     }
@@ -1368,13 +1372,7 @@ namespace ChatFlow
             // 表头行的左侧 gutter 画一个小表格标签：点击后宿主用 LoopApp 渲染这张表。
             // 画在 OnPaintLine（每行回调，行 y 坐标现成），命中走 TableTagAt 的同一矩形。
             if (TableTagBounds(e.LineIndex) is not { IsEmpty: false } r) return;
-            bool dark = ChatTheme.Current != null && ChatTheme.Current.Back.GetBrightness() < 0.5f;
-            using var fore = new Pen(dark ? Color.FromArgb(0x7A, 0xA8, 0xD8) : Color.FromArgb(0x4A, 0x6E, 0x96));
-            var g = e.Graphics;
-            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            g.DrawRectangle(fore, r.X, r.Y, r.Width - 1, r.Height - 1);                     // 外框
-            g.DrawLine(fore, r.X, r.Y + r.Height / 3, r.Right - 1, r.Y + r.Height / 3);      // 表头分隔线
-            g.DrawLine(fore, r.X + r.Width / 3, r.Y + r.Height / 3, r.X + r.Width / 3, r.Bottom - 1); // 列分隔线
+            TableTagIcon.Draw(e.Graphics, r);
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
