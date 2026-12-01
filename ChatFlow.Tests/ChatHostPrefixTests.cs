@@ -1,4 +1,6 @@
-﻿using ChatFlow;
+using System.Collections;
+using System.Reflection;
+using ChatFlow;
 using Xunit;
 
 namespace ChatFlow.Tests
@@ -26,6 +28,34 @@ namespace ChatFlow.Tests
             var turn = new ChatTurn { User = new ChatMessage("user", "普通问题") };
             var item = new ChatFlowItem(turn, ChatFlowItemKind.User);
             Assert.Equal("普通问题", item.Text);
+        }
+
+        /// <summary>轮内宿主消息（上下文压缩）排在答复之后：摘要落在被压缩的内容下方，不夹在问题与答案之间。</summary>
+        [StaFact]
+        public void TurnNotes_render_after_the_answer()
+        {
+            var turn = new ChatTurn
+            {
+                User = new ChatMessage("user", "问"),
+                Assistant = new ChatMessage("assistant", "答"),
+                Notes = [new ChatNote { Kind = "compact", Text = "1,000 → 200 tokens\n\n摘要正文" }]
+            };
+            var book = new ChatTurnBook();
+            book.AddTurn(turn);
+            using var flow = new ChatFlowControl();
+
+            flow.Bind(book);
+
+            var items = ((IList)typeof(ChatFlowControl)
+                .GetField("items", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(flow)!).Cast<ChatFlowItem>().ToList();
+            int answer = items.FindIndex(i => ReferenceEquals(i.Turn, turn) && i.Kind == ChatFlowItemKind.Assistant);
+            int note = items.FindIndex(i => i.Notice && !ReferenceEquals(i.Turn, turn));
+            Assert.True(answer >= 0, "没找到答复条目");
+            Assert.True(note > answer, "压缩宿主消息没有排在答复之后");
+            Assert.Equal("上下文压缩 · 1,000 → 200 tokens", items[note].ThinkingHeaderText);
+            Assert.Contains("摘要正文", items[note].ThinkingText);
+            Assert.Equal(string.Empty, items[note].Text);   // 正文区留空，摘要只在折叠区里
         }
     }
 }

@@ -195,8 +195,8 @@ namespace ChatFlow.Tests
                 Assistant = new ChatMessage("assistant", ""),
                 TimelineText = ""
             };
-            turn.Phases.Add(("想一", ""));
-            turn.Phases.Add(("想二", ""));
+            turn.Phases.Add((0, 0, "想一", ""));
+            turn.Phases.Add((0, 0, "想二", ""));
 
             var first = new ChatFlowItem(turn, ChatFlowItemKind.Assistant) { Phase = 0 };
             var second = new ChatFlowItem(turn, ChatFlowItemKind.Assistant) { Phase = 1 };
@@ -222,8 +222,8 @@ namespace ChatFlow.Tests
                 TimelineText = "想一\n\n想二",
                 ToolStepCount = 7
             };
-            turn.Phases.Add(("想一", "正文一"));
-            turn.Phases.Add(("想二", "正文二"));
+            turn.Phases.Add((0, 0, "想一", "正文一"));
+            turn.Phases.Add((0, 0, "想二", "正文二"));
 
             var first = new ChatFlowItem(turn, ChatFlowItemKind.Assistant) { Phase = 0 };
             Assert.Equal("正文一", first.Text);
@@ -237,6 +237,21 @@ namespace ChatFlow.Tests
         }
 
         [Fact]
+        public void PhaseItem_ShowsStepNumberWhenPhasesCarrySteps()
+        {
+            var turn = new ChatTurn { Assistant = new ChatMessage("assistant", "") };
+            turn.Phases.Add((1, 1, "想一", ""));
+            turn.Phases.Add((2, 2, "想二三", "两句"));
+
+            var first = new ChatFlowItem(turn, ChatFlowItemKind.Assistant) { Phase = 0 };
+            Assert.Equal("思考与工具过程 · 第 1 步", first.ThinkingHeaderText);
+
+            // 两步并成一段时标出范围，别只标起始步
+            var merged = new ChatFlowItem(turn, ChatFlowItemKind.Assistant) { Phase = 1 };
+            Assert.Equal("思考与工具过程 · 第 2–3 步", merged.ThinkingHeaderText);
+        }
+
+        [Fact]
         public void NoticeTurn_AssistantPhasesFoldIndependently()
         {
             var turn = new ChatTurn
@@ -247,8 +262,8 @@ namespace ChatFlow.Tests
                 NoticeKind = "collab",
                 ThinkingExpanded = false
             };
-            turn.Phases.Add(("想一", ""));
-            turn.Phases.Add(("想二", ""));
+            turn.Phases.Add((0, 0, "想一", ""));
+            turn.Phases.Add((0, 0, "想二", ""));
 
             var notice = new ChatFlowItem(turn, ChatFlowItemKind.User);
             var first = new ChatFlowItem(turn, ChatFlowItemKind.Assistant) { Phase = 0 };

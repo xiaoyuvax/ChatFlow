@@ -70,6 +70,14 @@ namespace ChatFlow.Tests
             }
         }
 
+        // 等到条件成立或超时：延迟重排由消息循环驱动，整批并行跑时固定 Pump(400) 不够
+        private static bool PumpUntil(Func<bool> condition, int ms)
+        {
+            long start = Environment.TickCount64;
+            while (!condition() && Environment.TickCount64 - start < ms) Pump(20);
+            return condition();
+        }
+
         private static object Field(object target, string name)
             => target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(target);
 
@@ -98,7 +106,7 @@ namespace ChatFlow.Tests
             try
             {
                 flow.Bind(LongBook(12));
-                Pump(400);
+                PumpUntil(() => Rows(flow).Any(r => r.IsMarkdownRendered), 3000);
                 Assert.Contains(Rows(flow), r => r.IsMarkdownRendered);
 
                 var vbar = (WF.VScrollBar)Field(flow, "vbar");
@@ -107,7 +115,7 @@ namespace ChatFlow.Tests
 
                 Assert.False(flow.MarkdownReady);
 
-                Pump(500);
+                PumpUntil(() => flow.MarkdownReady && Rows(flow).Any(r => r.IsMarkdownRendered), 3000);
                 Assert.Contains(Rows(flow), r => r.IsMarkdownRendered);
             }
             finally

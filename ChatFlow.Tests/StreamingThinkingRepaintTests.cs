@@ -73,7 +73,7 @@ namespace ChatFlow.Tests
                     Streaming = true,
                     ThinkingExpanded = true
                 };
-                turn.Phases.Add((new string('思', ChatFlowControl.MaxItemChars + 2_000), ""));
+                turn.Phases.Add((0, 0, new string('思', ChatFlowControl.MaxItemChars + 2_000), ""));
                 book.AddTurn(turn);
                 flow.Bind(book);
                 Application.DoEvents();
@@ -81,7 +81,7 @@ namespace ChatFlow.Tests
                 Application.DoEvents();
 
                 // 尾部增量超过重排阈值：必须跟上流式增量
-                turn.Phases[0] = (turn.Phases[0].Thinking + new string('思', ChatMessageRow.ThinkingRerenderDelta) + "【尾部新增】", "");
+                turn.Phases[0] = (0, 0, turn.Phases[0].Thinking + new string('思', ChatMessageRow.ThinkingRerenderDelta) + "【尾部新增】", "");
                 flow.UpdateStreamingMessage(turn, "", force: true);
                 Application.DoEvents();
 

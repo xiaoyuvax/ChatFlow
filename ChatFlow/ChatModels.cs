@@ -65,11 +65,11 @@ namespace ChatFlow
         public string TimelineText { get; set; } = string.Empty;
 
         /// <summary>
-        /// 分段展示：正文出现前的思维/工具为一段，正文之后又出现思维就另起一段。
-        /// 每段 =（本段思维与工具过程，本段正文）。空列表 = 旧行为（整轮一个折叠区）。
+        /// 分段展示：按设置的分段方式切出的段，每段 =（起始步号、跨了几步、本段的思维与工具、本段正文）。
+        /// 步号 0 = 不分步（按轮，旧行为）；空列表 = 更旧的记录（整轮一个折叠区）。
         /// </summary>
         [JsonIgnore]
-        public List<(string Thinking, string Answer)> Phases { get; } = [];
+        public List<(int Step, int StepSpan, string Thinking, string Answer)> Phases { get; } = [];
 
         /// <summary>宿主写入的 timeline.Version 快照：分段数据与 timeline 同步时跳过重建。</summary>
         [JsonIgnore]

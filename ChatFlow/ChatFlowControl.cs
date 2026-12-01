@@ -43,6 +43,12 @@ namespace ChatFlow
         private readonly StickyThinkingBar stickyThinking = new();
         /// <summary>当前顶替的是哪一块（点击折叠用）。</summary>
         private ChatFlowItem stickyTarget;
+        /// <summary>顶部浮动的首行宿主消息替身：会话第一条是宿主消息、被滚出可见区时顶替它。思维区替身优先。</summary>
+        private readonly StickyHostBar stickyHost = new();
+        /// <summary>当前顶替的首行宿主消息。</summary>
+        private ChatFlowItem stickyHostTarget;
+        /// <summary>用户点了替身条右侧的取消按钮：本次滚离顶部期间不再冻结，滚回顶部后复位。</summary>
+        private bool stickyHostDismissed;
         /// <summary>内部改滚动值中：此时的 ValueChanged 不算「用户拖动」，不改变「跟随末尾」状态。</summary>
         private bool settingScrollInternally;
 
@@ -356,6 +362,12 @@ namespace ChatFlow
             stickyThinking.Click += (_, _) => CollapseStickyThinking();
             Controls.Add(stickyThinking);
 
+            // 首行宿主消息替身：第一条被滚出可见区后仍钉在顶部，点它回顶部展开/收起
+            stickyHost.ActivateClicked += (_, _) => ActivateStickyHost();
+            stickyHost.DismissClicked += (_, _) => DismissStickyHost();
+            Controls.Add(stickyHost);
+            jumpTip.SetToolTip(stickyHost, "点击展开/收起首行宿主消息；右侧 × 取消本次顶部冻结");
+
             // 拖动滚动条时的轮次刻度与预览浮窗（实现在 ChatFlowControl.ScrollTicks.cs）
             InitializeScrollTicks();
             // 两个浮动按钮的悬停菜单：列出该方向上的每一轮，点一行跳到那一轮开头
@@ -460,9 +472,9 @@ namespace ChatFlow
             if (jumpToTopButton == null || !jumpToTopButton.Visible) return;
             int contentW = Math.Max(1, ClientSize.Width - (vbar.Visible ? vbar.Width : 0));
             int x = Math.Max(0, contentW - jumpToTopButton.Width - Dip(10));
-            int y = stickyThinking != null && stickyThinking.Visible
-                ? stickyThinking.Bottom + Dip(4)
-                : Dip(4);
+            int y = Dip(4);
+            if (stickyThinking != null && stickyThinking.Visible) y = stickyThinking.Bottom + Dip(4);
+            else if (stickyHost != null && stickyHost.Visible) y = stickyHost.Bottom + Dip(4);
             jumpToTopButton.Location = new Point(x, y);
             jumpToTopButton.BringToFront();
             if (jumpMenu.Visible) LayoutJumpMenu();   // 按钮挪了（替身条让位），挂着的菜单跟着挪
@@ -495,25 +507,88 @@ namespace ChatFlow
         private void UpdateStickyThinking()
         {
             if (stickyThinking == null || IsDisposed) return;
-            stickyTarget = FindStickyTarget(vbar.Visible ? vbar.Value : 0);
+            int viewTop = vbar.Visible ? vbar.Value : 0;
+            stickyTarget = FindStickyTarget(viewTop);
             if (stickyTarget == null)
             {
                 if (stickyThinking.Visible) stickyThinking.Visible = false;
-                UpdateJumpToTopButton();   // 替身条收起后顶部按钮回到最上面
+            }
+            else
+            {
+                stickyThinking.Text = "▼ " + stickyTarget.ThinkingHeaderText + "（点击折叠）";
+                stickyThinking.ForeColor = ChatTheme.Current?.ForeDim ?? Color.Gray;
+                stickyThinking.BackColor = BackColor;   // 不透明：盖住下面的正文
+                int contentW = Math.Max(1, ClientSize.Width - (vbar.Visible ? vbar.Width : 0));
+                // 整行铺满（左侧不留缝），文字仍与行内折叠头的 x 对齐
+                stickyThinking.TextIndent = Dip(ChatMessageRow.MessageTopPad);
+                stickyThinking.Bounds = new Rectangle(0, 0, contentW, Dip(ChatMessageRow.ThinkingHeaderH));
+                if (!stickyThinking.Visible) stickyThinking.Visible = true;
+                stickyThinking.Invalidate();
+                stickyThinking.BringToFront();
+            }
+            UpdateStickyHost(viewTop);
+            UpdateJumpToTopButton();   // 顶部按钮让开替身条
+        }
+
+        /// <summary>首行宿主消息替身：第一条被滚出视口后仍钉在顶部；有思维区替身时让位。</summary>
+        private void UpdateStickyHost(int viewTop)
+        {
+            if (stickyHost == null || IsDisposed) return;
+            var item = items.Count > 0 && items[0].Notice ? items[0] : null;
+            int headerY = Dip(2);   // 宿主提示行没有顶部留白，折叠头从行顶 +2 起步
+            if (viewTop <= headerY) stickyHostDismissed = false;
+            bool show = item != null && stickyTarget == null && !stickyHostDismissed
+                && vbar.Visible && viewTop > headerY;
+            if (!show)
+            {
+                stickyHostTarget = null;
+                if (stickyHost.Visible) stickyHost.Visible = false;
                 return;
             }
 
-            stickyThinking.Text = "▼ " + stickyTarget.ThinkingHeaderText + "（点击折叠）";
-            stickyThinking.ForeColor = ChatTheme.Current?.ForeDim ?? Color.Gray;
-            stickyThinking.BackColor = BackColor;   // 不透明：盖住下面的正文
+            stickyHostTarget = item;
+            bool expanded = item.ThinkingExpanded;
+            stickyHost.Text = (expanded ? "▼ " : "▶ ") + item.ThinkingHeaderText
+                + (expanded ? "（点击折叠）" : "（点击展开）");
+            if (ChatMessageRow.NoticeRowBackColor(item) is { } back)
+            {
+                stickyHost.BackColor = back;
+                stickyHost.ForeColor = ChatMessageRow.NoticeTextColor(back);
+            }
+            else
+            {
+                stickyHost.BackColor = BackColor;
+                stickyHost.ForeColor = ChatTheme.Current?.ForeDim ?? Color.Gray;
+            }
             int contentW = Math.Max(1, ClientSize.Width - (vbar.Visible ? vbar.Width : 0));
-            // 整行铺满（左侧不留缝），文字仍与行内折叠头的 x 对齐
-            stickyThinking.TextIndent = Dip(ChatMessageRow.MessageTopPad);
-            stickyThinking.Bounds = new Rectangle(0, 0, contentW, Dip(ChatMessageRow.ThinkingHeaderH));
-            if (!stickyThinking.Visible) stickyThinking.Visible = true;
-            stickyThinking.Invalidate();
-            stickyThinking.BringToFront();
-            UpdateJumpToTopButton();   // 顶部按钮让开替身条
+            stickyHost.TextIndent = Dip(ChatMessageRow.MessageTopPad);
+            stickyHost.Bounds = new Rectangle(0, 0, contentW, Dip(ChatMessageRow.ThinkingHeaderH));
+            if (!stickyHost.Visible) stickyHost.Visible = true;
+            stickyHost.Invalidate();
+            stickyHost.BringToFront();
+        }
+
+        /// <summary>点首行替身条：回会话顶部并展开/收起那条宿主消息。</summary>
+        internal void ActivateStickyHost()
+        {
+            var item = stickyHostTarget;
+            if (item?.Turn == null) return;
+            autoScrollToEnd = false;
+            item.ToggleThinking();
+            DataSource?.RaiseChanged();   // → RebuildItems：按新展开状态重排
+            if (vbar.Visible) SetScrollValueInternal(vbar.Minimum);
+            Relayout();
+            UpdateJumpToEndButton();
+            UpdateJumpToTopButton();
+        }
+
+        /// <summary>点首行替身条右侧的取消按钮：本次滚离顶部期间不再冻结（滚回顶部后复位）。</summary>
+        internal void DismissStickyHost()
+        {
+            stickyHostDismissed = true;
+            stickyHostTarget = null;
+            if (stickyHost.Visible) stickyHost.Visible = false;
+            UpdateJumpToTopButton();
         }
 
         /// <summary>点替身条：折叠该块，并把视口滚回原折叠头处（折叠头贴住顶部），替身随即隐藏。</summary>
@@ -548,6 +623,7 @@ namespace ChatFlow
             jumpToEndButton?.Invalidate();
             jumpToTopButton?.Invalidate();
             stickyThinking?.Invalidate();
+            stickyHost?.Invalidate();
         }
 
         protected override void Dispose(bool disposing)
@@ -580,6 +656,7 @@ namespace ChatFlow
             if (DataSource != null)
                 DataSource.TurnChanged -= OnTurnChanged;
             DataSource = book;
+            stickyHostDismissed = false;
             if (DataSource != null)
                 DataSource.TurnChanged += OnTurnChanged;
             RebuildItems();
@@ -788,9 +865,6 @@ namespace ChatFlow
                         lastMessage = new ChatFlowItem(turn, ChatFlowItemKind.User);
                         items.Add(lastMessage);
                     }
-                    // 轮内插进来的宿主消息（后台回调等）：紧跟用户消息单独成行，不混进工具行
-                    foreach (var note in turn.Notes ?? [])
-                        items.Add(new ChatFlowItem(NoteTurn(turn, note), ChatFlowItemKind.User));
                     // 流式回合：正文/思考一有内容才出助手条；两者都没有时不占位，把位置留给末尾指示行
                     if (turn.Assistant != null || turn.Streaming)
                     {
@@ -805,6 +879,10 @@ namespace ChatFlow
                         else lastMessage = AddAssistantPiece(turn, -1) ?? lastMessage;
                     }
                     if (lastMessage != null) lastMessage.IsPairEnd = true;
+                    // 轮内插进来的宿主消息（后台回调 / 上下文压缩）：放在本轮答复之后单独成行，
+                    // 不夹在用户消息与答复之间（压缩摘要要落在被压缩的内容下方）
+                    foreach (var note in turn.Notes ?? [])
+                        items.Add(new ChatFlowItem(NoteTurn(turn, note), ChatFlowItemKind.User));
 
                     foreach (var survey in surveys.Where(s => s.AnchorTurnIndex == index))
                         items.Add(new ChatFlowItem(turn, ChatFlowItemKind.Card) { Survey = survey });
@@ -1478,6 +1556,8 @@ namespace ChatFlow
                         }
                         thinking.Throttled = throttleActive;
                         thinking.Hint = throttleHint;
+                        // 只有本回合还在流式时才跑旋转节拍；收尾后停表，避免空闲行 55ms 空转重绘（F-3185bf7d）
+                        thinking.Busy = item.Turn?.Streaming == true;
                         int measuredThinking = thinking.Bind(rowWidth);
                         if (measuredThinking != cached)
                         {
@@ -1965,6 +2045,12 @@ namespace ChatFlow
             return sb.ToString();
         }
 
+        /// <summary>诊断：顶部首行宿主消息替身是否显示（单测/宿主观察用）。</summary>
+        internal bool StickyHostShown => stickyHost.Visible;
+
+        /// <summary>诊断：首行替身条当前文案。</summary>
+        internal string StickyHostText => stickyHost.Text;
+
         #endregion 公共操作
 
         #region 事件处理
@@ -2097,6 +2183,78 @@ namespace ChatFlow
                 TextRenderer.DrawText(e.Graphics, Text, headerFont, rect, ForeColor,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter
                     | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing) headerFont.Dispose();
+                base.Dispose(disposing);
+            }
+        }
+
+        /// <summary>
+        /// 顶部的首行宿主消息替身：会话第一条宿主提示被滚出可见区后在这里顶替它。
+        /// 文字左侧与行内折叠头对齐、整行铺淡黄底；右侧留一个取消按钮，点空白处回顶部展开/收起。
+        /// </summary>
+        private sealed class StickyHostBar : Control
+        {
+            private readonly Font headerFont = new("Microsoft YaHei UI", 7.5F);
+
+            /// <summary>文字左侧内缩（像素）：与行内折叠头的 x 对齐，底色仍铺满整行。</summary>
+            public int TextIndent { get; set; }
+
+            public event EventHandler ActivateClicked;
+            public event EventHandler DismissClicked;
+
+            public StickyHostBar()
+            {
+                SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
+                    | ControlStyles.UserPaint, true);
+                Font = headerFont;   // 与行内折叠头同字体
+                Cursor = Cursors.Hand;
+                TabStop = false;
+                Visible = false;
+            }
+
+            private int S(int value) => (int)Math.Round(value * DeviceDpi / 96.0);
+
+            private Rectangle CloseBounds => new(Math.Max(0, Width - S(26)), 0, S(26), Height);
+
+            /// <summary>滚轮转发给宿主（替身条悬在正文之上，滚轮仍应滚动聊天区）。</summary>
+            protected override void OnMouseWheel(MouseEventArgs e)
+            {
+                (Parent as ChatFlowControl)?.ForwardWheel(e.Delta, ModifierKeys == Keys.Control);
+                if (e is HandledMouseEventArgs hme) hme.Handled = true;
+            }
+
+            protected override void OnMouseUp(MouseEventArgs e)
+            {
+                base.OnMouseUp(e);
+                if (e.Button != MouseButtons.Left) return;
+                if (CloseBounds.Contains(e.Location)) DismissClicked?.Invoke(this, EventArgs.Empty);
+                else ActivateClicked?.Invoke(this, EventArgs.Empty);
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                using (var back = new SolidBrush(BackColor))
+                    e.Graphics.FillRectangle(back, ClientRectangle);
+                int indent = Math.Min(TextIndent, Math.Max(0, Width - 10));
+                int textW = Math.Max(10, Width - indent - CloseBounds.Width);
+                var rect = new Rectangle(indent, 0, textW, Height);
+                TextRenderer.DrawText(e.Graphics, Text, headerFont, rect, ForeColor,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter
+                    | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+
+                // 右侧取消图标：小叉，点它只摘掉本次顶部冻结
+                var close = CloseBounds;
+                int cx = close.Left + close.Width / 2, cy = close.Top + close.Height / 2, r = S(4);
+                using var pen = new Pen(ForeColor, Math.Max(1f, S(1)));
+                pen.StartCap = System.Drawing.Drawing2D.LineCap.Round;
+                pen.EndCap = System.Drawing.Drawing2D.LineCap.Round;
+                e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                e.Graphics.DrawLine(pen, cx - r, cy - r, cx + r, cy + r);
+                e.Graphics.DrawLine(pen, cx - r, cy + r, cx + r, cy - r);
             }
 
             protected override void Dispose(bool disposing)
@@ -2437,6 +2595,15 @@ public sealed class ChatLinkClickedEventArgs : EventArgs
                 const string title = "思考与工具过程";
                 if (IsUser && Notice) return NoticeTitle(Turn.UserText);
                 if (IsUser) return title;
+                // 按步分段：每段标出它覆盖的步（一次模型请求一步）；合并过的段标范围
+                if (Phase >= 0 && Phase < Turn.Phases.Count && Turn.Phases[Phase].Step > 0)
+                {
+                    var segment = Turn.Phases[Phase];
+                    int last = segment.Step + Math.Max(1, segment.StepSpan) - 1;
+                    return last > segment.Step
+                        ? $"{title} · 第 {segment.Step}–{last} 步"
+                        : $"{title} · 第 {segment.Step} 步";
+                }
                 if (Phase > 0)
                 {
                     // 后续分段不再沿用整轮步数统计：只标它自己的首行摘要
@@ -2466,6 +2633,8 @@ public sealed class ChatLinkClickedEventArgs : EventArgs
             "puppet" => "Puppet 动作",
             // 壳自己塞进来的开场指令（如「让Agent辅助我配置」）：不是用户敲的
             "host" => "宿主提示",
+            // 上下文压缩（手动 /compact 与自动压缩）：摘要折在标题下
+            "compact" => "上下文压缩",
             // 轮内回调的正文首行自带【后台回调】标签，标题直接用首行
             "background" => "",
             // 用户反馈（/complain、/debug）正文自带 [用户反馈] 标签，标题直接用首行

@@ -36,8 +36,8 @@ namespace ChatFlow.Tests
                     Assistant = new ChatMessage("assistant", "回答二"),
                     TimelineText = "→ read_file(b.txt) · 1s"
                 };
-                phased.Phases.Add(("先看目录", "第一段正文"));
-                phased.Phases.Add(("再写文件", "第二段正文"));
+                phased.Phases.Add((0, 0, "先看目录", "第一段正文"));
+                phased.Phases.Add((0, 0, "再写文件", "第二段正文"));
                 book.AddTurn(plain);
                 book.AddTurn(phased);
                 flow.Bind(book);

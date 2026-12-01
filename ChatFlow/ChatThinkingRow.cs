@@ -24,6 +24,15 @@ namespace ChatFlow
         private int measuredDpi;
         private GraphicsPath pillPath;
         private Rectangle pillPathRect;
+        // 每帧画三个 GDI 对象是分配热点（F-3185bf7d）：按颜色缓存，颜色/线宽变了才重建
+        private SolidBrush fillBrush;
+        private Color fillBrushKey;
+        private bool fillBrushThrottled;
+        private Pen trackPen;
+        private Pen arcPen;
+        private Color penKey;
+        private float penStroke;
+        private bool busy = true;
 
         /// <summary>限流生效：文案换成「限流中…」、底色换成警示色，可点击弹出跳过菜单。</summary>
         public bool Throttled
@@ -35,6 +44,18 @@ namespace ChatFlow
                 throttled = value;
                 Cursor = value ? Cursors.Hand : Cursors.Default;
                 Invalidate();
+            }
+        }
+
+        /// <summary>本轮是否还在跑：空闲时不跑旋转节拍（只画静止的弧，不再 55ms 空转重绘）。</summary>
+        public bool Busy
+        {
+            get => busy;
+            set
+            {
+                if (busy == value) return;
+                busy = value;
+                SyncSpin();
             }
         }
 
@@ -79,17 +100,28 @@ namespace ChatFlow
         /// <summary>布局时调用：同步底色与动画状态，返回行高（像素）。</summary>
         public int Bind(int width)
         {
-            BackColor = ChatTheme.Current?.Back ?? Parent?.BackColor ?? Color.WhiteSmoke;
-            if (Visible && !spin.Enabled) spin.Start();
+            // 整行底色跟随所属聊天区（ChatFlowControl 的实际背景 = Surface），
+            // 不要用 ChatTheme.Back：灰蓝主题下 Back=Page 灰蓝，指示行整行铺灰蓝会成一条横条
+            // （消息行是白底，胶囊底色由 OnPaint 自己画淡色）。
+            BackColor = Parent?.BackColor ?? ChatTheme.Current?.Back ?? Color.WhiteSmoke;
+            SyncSpin();
             Invalidate();
             return S(RowHeightDip);
+        }
+
+        private void SyncSpin()
+        {
+            if (Visible && busy)
+            {
+                if (!spin.Enabled) spin.Start();
+            }
+            else spin.Stop();
         }
 
         protected override void OnVisibleChanged(EventArgs e)
         {
             base.OnVisibleChanged(e);
-            if (Visible) spin.Start();
-            else spin.Stop();
+            SyncSpin();
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -123,8 +155,7 @@ namespace ChatFlow
                 pillPath = Rounded(pillRect, pillHeight / 2);
                 pillPathRect = pillRect;
             }
-            using (var fill = new SolidBrush(Color.FromArgb(throttled ? 40 : 16, accent)))
-                g.FillPath(fill, pillPath);
+            g.FillPath(FillBrush(accent), pillPath);
 
             // 旋转弧线：浅色轨道 + 加粗高亮弧，弧端圆头
             int size = icon - S(2);
@@ -132,14 +163,9 @@ namespace ChatFlow
             int cy = top + pillHeight / 2;
             var circle = new Rectangle(cx - size / 2, cy - size / 2, size, size);
             float stroke = Math.Max(1.5f, S(1.5f));
-            using (var track = new Pen(Color.FromArgb(48, accent), stroke))
-                g.DrawEllipse(track, circle);
-            using (var arc = new Pen(accent, stroke))
-            {
-                arc.StartCap = LineCap.Round;
-                arc.EndCap = LineCap.Round;
-                g.DrawArc(arc, circle, angle, 110);
-            }
+            var (track, arc) = Pens(accent, stroke);
+            g.DrawEllipse(track, circle);
+            g.DrawArc(arc, circle, angle, 110);
 
             TextRenderer.DrawText(g, label, font,
                 new Rectangle(left + pad + icon + gap, top, textWidth + 2, pillHeight), fore,
@@ -155,8 +181,33 @@ namespace ChatFlow
                 font.Dispose();
                 hint.Dispose();
                 pillPath?.Dispose();
+                fillBrush?.Dispose();
+                trackPen?.Dispose();
+                arcPen?.Dispose();
             }
             base.Dispose(disposing);
+        }
+
+        private SolidBrush FillBrush(Color accent)
+        {
+            if (fillBrush != null && fillBrushKey == accent && fillBrushThrottled == throttled) return fillBrush;
+            fillBrush?.Dispose();
+            fillBrush = new SolidBrush(Color.FromArgb(throttled ? 40 : 16, accent));
+            fillBrushKey = accent;
+            fillBrushThrottled = throttled;
+            return fillBrush;
+        }
+
+        private (Pen Track, Pen Arc) Pens(Color accent, float stroke)
+        {
+            if (trackPen != null && penKey == accent && penStroke == stroke) return (trackPen, arcPen);
+            trackPen?.Dispose();
+            arcPen?.Dispose();
+            trackPen = new Pen(Color.FromArgb(48, accent), stroke);
+            arcPen = new Pen(accent, stroke) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            penKey = accent;
+            penStroke = stroke;
+            return (trackPen, arcPen);
         }
 
         private static GraphicsPath Rounded(Rectangle rect, int radius)

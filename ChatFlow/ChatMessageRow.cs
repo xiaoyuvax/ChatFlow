@@ -168,8 +168,14 @@ namespace ChatFlow
             => P != null && P.NoticeBack != Color.Empty ? P.NoticeBack : Color.FromArgb(0xFF, 0xFF, 0xE0);
 
         /// <summary>整行铺淡黄底：只有协作提示那一行；答复轮（含思考区）一律默认样式。</summary>
-        private static Color? NoticeRowBackColor(ChatFlowItem item)
+        internal static Color? NoticeRowBackColor(ChatFlowItem item)
             => item?.Notice == true ? NoticeFill() : null;
+
+        /// <summary>宿主消息底色上的文字颜色：深底用亮黄字，浅底用深棕字。</summary>
+        internal static Color NoticeTextColor(Color back)
+            => back.GetBrightness() < 0.5f
+                ? Color.FromArgb(0xFF, 0xF1, 0xB8)
+                : Color.FromArgb(0x61, 0x4A, 0x00);
 
         public ChatMessageRow(ChatFlowControl owner)
         {
@@ -428,9 +434,7 @@ namespace ChatFlow
             // 答复轮（含它的思考区）一律默认样式：宿主消息之后的思考不是「提示」本身。
             if (NoticeRowBackColor(item) is { } back)
             {
-                Color fore = back.GetBrightness() < 0.5f
-                    ? Color.FromArgb(0xFF, 0xF1, 0xB8)
-                    : Color.FromArgb(0x61, 0x4A, 0x00);
+                Color fore = NoticeTextColor(back);
                 lblThinking.ForeColor = fore;
                 lblThinking.BackColor = back;
                 txtThinking.ForeColor = fore;

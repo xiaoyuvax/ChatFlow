@@ -209,8 +209,8 @@ namespace ChatFlow.Tests
             // 回归：「正文之后的思维段」是同一轮的第二条，若也吃整块消息顶部留白，
             // 两段正文之间就夹出一条空行（用户侧：思维区展开控件上方多一空行）。
             var turn = new ChatTurn { User = new ChatMessage("user", "测试") };
-            turn.Phases.Add(("第一段思维", "第一段正文"));
-            turn.Phases.Add(("第二段思维", "第二段正文"));
+            turn.Phases.Add((0, 0, "第一段思维", "第一段正文"));
+            turn.Phases.Add((0, 0, "第二段思维", "第二段正文"));
 
             using var ownerFlow = new ChatFlowControl();
             using var first = new ChatMessageRow(ownerFlow);
