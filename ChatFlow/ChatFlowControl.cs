@@ -1272,7 +1272,7 @@ namespace ChatFlow
                 relayoutPending.Remove(row);
                 var item = row.Item;
                 if (IsDisposed || suspendRendering || item == null) return;
-                int height = row.Remeasure(recalcCode: false);
+                int height = row.Remeasure(recalcCode: false, recalcBody: false);
 #if NET8_0_OR_GREATER
                 // 表格标签依赖渲染后的行坐标：markdown 重排完成后即使行高没变，
                 // 标签位置也必须按当前排版重算（滚动降级 FCTB→markdown 升级时，同步 LayoutContent
@@ -2332,6 +2332,7 @@ public sealed class ChatLinkClickedEventArgs : EventArgs
         /// <summary>超长正文被拆片后的分片文本；null = 按 Turn 生成。</summary>
         internal string TextOverride { get; set; }
         /// <summary>超长思维链被拆片后的分片文本；null = 按 Turn 生成。</summary>
+        private string thinkingJoined, thinkingTrace, thinkingCalls, thinkingReasoning;
         internal string ThinkingOverride { get; set; }
         /// <summary>思维链的后续分片：不再重复折叠头，展开时直接铺开。</summary>
         internal bool IsThinkingContinuation { get; set; }
@@ -2408,11 +2409,22 @@ public sealed class ChatLinkClickedEventArgs : EventArgs
                     return string.IsNullOrEmpty(thinking) ? null : thinking;
                 }
                 if (!string.IsNullOrEmpty(Turn.TimelineText)) return Turn.TimelineText;
-                var parts = new List<string>();
-                if (!string.IsNullOrEmpty(Turn.ToolTraceText)) parts.Add(Turn.ToolTraceText);
-                else if (!string.IsNullOrEmpty(Turn.ToolCallLines)) parts.Add(Turn.ToolCallLines);
-                if (!string.IsNullOrEmpty(Turn.ReasoningText)) parts.Add(Turn.ReasoningText);
-                return parts.Count == 0 ? null : string.Join("\n", parts);
+                // 拼接结果按三段源字符串缓存：同一 Bind 里 ThinkingText 被取多次，
+                // 每次都 new List + Join 一遍思维链全文（数万字）纯属白做。
+                string trace = Turn.ToolTraceText, calls = Turn.ToolCallLines, reasoning = Turn.ReasoningText;
+                if (!ReferenceEquals(trace, thinkingTrace) || !ReferenceEquals(calls, thinkingCalls)
+                    || !ReferenceEquals(reasoning, thinkingReasoning))
+                {
+                    thinkingTrace = trace;
+                    thinkingCalls = calls;
+                    thinkingReasoning = reasoning;
+                    var parts = new List<string>(3);
+                    if (!string.IsNullOrEmpty(trace)) parts.Add(trace);
+                    else if (!string.IsNullOrEmpty(calls)) parts.Add(calls);
+                    if (!string.IsNullOrEmpty(reasoning)) parts.Add(reasoning);
+                    thinkingJoined = parts.Count == 0 ? null : string.Join("\n", parts);
+                }
+                return thinkingJoined;
             }
         }
 

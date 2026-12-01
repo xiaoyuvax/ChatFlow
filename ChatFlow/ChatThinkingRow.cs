@@ -19,6 +19,11 @@ namespace ChatFlow
         private string hintText = "";
         private bool throttled;
         private int angle;
+        private int textWidth = -1;
+        private string measuredLabel;
+        private int measuredDpi;
+        private GraphicsPath pillPath;
+        private Rectangle pillPathRect;
 
         /// <summary>限流生效：文案换成「限流中…」、底色换成警示色，可点击弹出跳过菜单。</summary>
         public bool Throttled
@@ -98,16 +103,28 @@ namespace ChatFlow
             int pad = S(10);
             int icon = S(14);
             int gap = S(8);
-            Size text = TextRenderer.MeasureText(g, label, font, Size.Empty, TextFormatFlags.NoPadding);
+            // 文案只有「工作中…/限流中…」两种，尺寸不变：每帧 MeasureText 是白做
+            if (measuredLabel != label || measuredDpi != DeviceDpi)
+            {
+                measuredLabel = label;
+                measuredDpi = DeviceDpi;
+                textWidth = TextRenderer.MeasureText(g, label, font, Size.Empty, TextFormatFlags.NoPadding).Width;
+            }
             int pillHeight = S(28);
-            int pillWidth = pad * 2 + icon + gap + text.Width;
+            int pillWidth = pad * 2 + icon + gap + textWidth;
             int left = S(12);
             int top = Math.Max(0, (Height - pillHeight) / 2);
 
             // 淡色胶囊底：让指示条在深浅主题上都不会“浮”在正文里；限流时换成警示色
-            using (var path = Rounded(new Rectangle(left, top, pillWidth, pillHeight), pillHeight / 2))
+            var pillRect = new Rectangle(left, top, pillWidth, pillHeight);
+            if (pillPath == null || pillPathRect != pillRect)
+            {
+                pillPath?.Dispose();
+                pillPath = Rounded(pillRect, pillHeight / 2);
+                pillPathRect = pillRect;
+            }
             using (var fill = new SolidBrush(Color.FromArgb(throttled ? 40 : 16, accent)))
-                g.FillPath(fill, path);
+                g.FillPath(fill, pillPath);
 
             // 旋转弧线：浅色轨道 + 加粗高亮弧，弧端圆头
             int size = icon - S(2);
@@ -125,7 +142,7 @@ namespace ChatFlow
             }
 
             TextRenderer.DrawText(g, label, font,
-                new Rectangle(left + pad + icon + gap, top, text.Width + 2, pillHeight), fore,
+                new Rectangle(left + pad + icon + gap, top, textWidth + 2, pillHeight), fore,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
         }
 
@@ -137,6 +154,7 @@ namespace ChatFlow
                 spin.Dispose();
                 font.Dispose();
                 hint.Dispose();
+                pillPath?.Dispose();
             }
             base.Dispose(disposing);
         }

@@ -362,7 +362,6 @@ namespace ChatFlow
 
                 range.SetStyle(ToolCallStyle, ToolCallRegex);
                 range.SetStyle(ToolCallStyle, TimelineToolRegex);
-                range.SetStyle(ToolCallStyle, TimelineToolRegex);
                 range.SetStyle(ToolOkStyle, ToolOkRegex);
                 range.SetStyle(ToolFailStyle, ToolFailRegex);
                 range.SetStyle(ToolOutputStyle, ToolOutputRegex);
@@ -450,10 +449,11 @@ namespace ChatFlow
         private static void ApplyFencedCodeSyntax(RowTextBox box, string text)
         {
             var matches = FenceRegex.Matches(text);
+            var lineIndex = new LineIndex(text);
             for (int i = 0; i + 1 < matches.Count; i += 2)
             {
-                int startLine = LineIndexOf(text, matches[i].Index);
-                int endLine = LineIndexOf(text, matches[i + 1].Index);
+                int startLine = lineIndex.LineOf(matches[i].Index);
+                int endLine = lineIndex.LineOf(matches[i + 1].Index);
                 if (startLine + 1 >= endLine || endLine >= box.LinesCount) continue;
                 string info = matches[i].Value.Trim('`', '~', ' ', '\t');
                 var language = LanguageDetector.StringToLanguage(info);
@@ -477,10 +477,11 @@ namespace ChatFlow
         private static void ApplyCodeBlockFolding(RowTextBox box, string text, bool collapseByDefault = true)
         {
             var matches = FenceRegex.Matches(text);
+            var lineIndex = new LineIndex(text);
             for (int i = 0; i + 1 < matches.Count; i += 2)
             {
-                int startLine = LineIndexOf(text, matches[i].Index);
-                int endLine = LineIndexOf(text, matches[i + 1].Index);
+                int startLine = lineIndex.LineOf(matches[i].Index);
+                int endLine = lineIndex.LineOf(matches[i + 1].Index);
                 // 起点已被别的块占用（嵌套）：不再叠一层标记，避免折叠区间互相吞
                 if (startLine < box.LinesCount && !string.IsNullOrEmpty(box[startLine].FoldingStartMarker)) continue;
                 MarkFold(box, startLine, endLine);
@@ -512,10 +513,11 @@ namespace ChatFlow
         private static void CollapseAllMarkedFences(RowTextBox box, string text)
         {
             var matches = FenceRegex.Matches(text);
+            var lineIndex = new LineIndex(text);
             for (int i = 0; i + 1 < matches.Count; i += 2)
             {
-                int startLine = LineIndexOf(text, matches[i].Index);
-                int endLine = LineIndexOf(text, matches[i + 1].Index);
+                int startLine = lineIndex.LineOf(matches[i].Index);
+                int endLine = lineIndex.LineOf(matches[i + 1].Index);
                 if (startLine >= box.LinesCount || endLine >= box.LinesCount) continue;
                 if (string.IsNullOrEmpty(box[startLine].FoldingStartMarker)) continue;
                 if (endLine - startLine - 1 >= MinCodeBlockContentLinesToCollapse)
@@ -557,12 +559,13 @@ namespace ChatFlow
         public static string IndentPromptBlocks(string text)
         {
             if (string.IsNullOrEmpty(text)) return text;
-            var spans = FindPromptBracketSpans(text);
-            spans.AddRange(FindBlockquoteSpans(text));
-            spans.AddRange(FindNegativePromptSpans(text));
+            // 一次分行，三个区间查找共用：原先各自 Split 一遍，一次绑定 4 遍全文分行
+            string[] lines = text.Replace("\r\n", "\n").Split('\n');
+            var spans = FindPromptBracketSpans(lines);
+            spans.AddRange(FindBlockquoteSpans(lines));
+            spans.AddRange(FindNegativePromptSpans(lines));
             if (spans.Count == 0) return text;
 
-            var lines = text.Replace("\r\n", "\n").Split('\n');
             foreach (var (start, end) in spans)
                 for (int i = Math.Max(0, start); i <= Math.Min(end, lines.Length - 1); i++)
                     if (lines[i].Length > 0 && !lines[i].StartsWith(PromptBlockIndent, StringComparison.Ordinal))
@@ -572,10 +575,11 @@ namespace ChatFlow
 
         /// <summary>提示词语言括号块的行区间（含括号行；**必须成对闭合**，未闭合的不算——流式半截/工具参数里的片段不该整段染色）。</summary>
         private static List<(int start, int end)> FindPromptBracketSpans(string text)
+            => FindPromptBracketSpans(string.IsNullOrEmpty(text) ? Array.Empty<string>() : text.Split('\n'));
+
+        private static List<(int start, int end)> FindPromptBracketSpans(string[] lines)
         {
             var spans = new List<(int, int)>();
-            if (string.IsNullOrEmpty(text)) return spans;
-            string[] lines = text.Split('\n');
             int start = -1;
             for (int i = 0; i < lines.Length; i++)
             {
@@ -633,10 +637,11 @@ namespace ChatFlow
 
         /// <summary>连续「&gt; 引用行」块的行区间（≥3 行才视为提示词块，避免误伤普通引用）。</summary>
         private static List<(int start, int end)> FindBlockquoteSpans(string text)
+            => FindBlockquoteSpans(string.IsNullOrEmpty(text) ? Array.Empty<string>() : text.Split('\n'));
+
+        private static List<(int start, int end)> FindBlockquoteSpans(string[] lines)
         {
             var spans = new List<(int, int)>();
-            if (string.IsNullOrEmpty(text)) return spans;
-            string[] lines = text.Split('\n');
             int start = -1;
             for (int i = 0; i <= lines.Length; i++)
             {
@@ -657,10 +662,11 @@ namespace ChatFlow
 
         /// <summary>负面提示词段的行区间：段头行起、到空行或下一个标记/标题为止（与正向提示词一起变色/缩进）。</summary>
         private static List<(int start, int end)> FindNegativePromptSpans(string text)
+            => FindNegativePromptSpans(string.IsNullOrEmpty(text) ? Array.Empty<string>() : text.Split('\n'));
+
+        private static List<(int start, int end)> FindNegativePromptSpans(string[] lines)
         {
             var spans = new List<(int, int)>();
-            if (string.IsNullOrEmpty(text)) return spans;
-            string[] lines = text.Split('\n');
             for (int i = 0; i < lines.Length; i++)
             {
                 if (!NegativePromptLineRegex.IsMatch(lines[i].TrimEnd('\r'))) continue;
@@ -695,8 +701,9 @@ namespace ChatFlow
         {
             var spans = new List<(int, int)>();
             var matches = FenceRegex.Matches(text);
+            var lineIndex = new LineIndex(text);
             for (int i = 0; i + 1 < matches.Count; i += 2)
-                spans.Add((LineIndexOf(text, matches[i].Index), LineIndexOf(text, matches[i + 1].Index)));
+                spans.Add((lineIndex.LineOf(matches[i].Index), lineIndex.LineOf(matches[i + 1].Index)));
             return spans;
         }
 
@@ -866,15 +873,30 @@ namespace ChatFlow
             box[endLine].FoldingEndMarker = "chat-fold";
         }
 
-        /// <summary>字符偏移 → 行号（纯文本计算，与 FCTB 内部状态解耦）。</summary>
-        private static int LineIndexOf(string text, int charIndex)
+        /// <summary>字符偏移 → 行号：一次建表（换行位置），多次查询走二分。
+        /// 围栏/括号配对会对同一段文本查很多次，逐次线性扫描是 O(n·块数)。</summary>
+        private sealed class LineIndex
         {
-            if (charIndex <= 0) return 0;
-            int line = 0;
-            int max = Math.Min(charIndex, text.Length);
-            for (int i = 0; i < max; i++)
-                if (text[i] == '\n') line++;
-            return line;
+            private readonly List<int> newlines = new();
+
+            public LineIndex(string text)
+            {
+                if (text == null) return;
+                for (int i = 0; i < text.Length; i++)
+                    if (text[i] == '\n') newlines.Add(i);
+            }
+
+            public int LineOf(int charIndex)
+            {
+                if (charIndex <= 0 || newlines.Count == 0) return 0;
+                int lo = 0, hi = newlines.Count;
+                while (lo < hi)
+                {
+                    int mid = (lo + hi) >> 1;
+                    if (newlines[mid] < charIndex) lo = mid + 1; else hi = mid;
+                }
+                return lo;
+            }
         }
 
         // ============ 测试辅助 ============

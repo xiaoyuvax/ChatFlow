@@ -1,4 +1,5 @@
-﻿using System.Text.RegularExpressions;
+﻿using System.Drawing;
+using System.Text.RegularExpressions;
 
 namespace ChatFlow
 {
@@ -257,5 +258,24 @@ namespace ChatFlow
             Flush();
             return segments;
         }
+
+#if NET8_0_OR_GREATER
+        /// <summary>
+        /// CDS.Markdown 把行内代码/缩进代码的底写死成浅灰 (240,240,240)，深色页面下每个字符都坐在
+        /// 一块刺眼的浅色底上。渲染完把 RTF 颜色表里这一项换成调色板的控件底色；浅色页面不动。
+        /// shortcut: 改的是库硬编码的颜色表项，库换配色时这里自动不命中（无害）；库放开代码底色属性后改用它。
+        /// </summary>
+        public static void RecolorCodeChip(CDS.Markdown.MarkdownTextBox box, Color pageBack)
+        {
+            if (box == null || pageBack.GetBrightness() >= 0.5f) return;
+            Color chip = ChatTheme.Current?.Control is { } c && c.GetBrightness() < 0.5f
+                ? c
+                : Color.FromArgb(0x2B, 0x2B, 0x2B);
+            const string builtin = @"\red240\green240\blue240";
+            string rtf = box.Rtf;
+            if (rtf.IndexOf(builtin, StringComparison.Ordinal) < 0) return;
+            box.Rtf = rtf.Replace(builtin, @"\red" + chip.R + @"\green" + chip.G + @"\blue" + chip.B);
+        }
+#endif
     }
 }

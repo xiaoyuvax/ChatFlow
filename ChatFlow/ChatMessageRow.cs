@@ -40,15 +40,23 @@ namespace ChatFlow
 
         private bool _binding;
         private int _contentWidth;               // 正文可用宽度（Bind 传入的宽度，避免复用行时用到旧 Width）
-        // 上一次真正渲染进 FCTB 的输入（文本|字体|宽度|渲染方式）。相同就跳过重设文本与重算换行：
+        // 上一次真正渲染进 FCTB 的输入（文本实例|字体|宽度|渲染方式）。相同就跳过重设文本与重算换行：
         // 每轮 RebuildItems 都会给所有可见行重新 Bind，不跳过的话 1 万字一行要重算 ~30ms。
-        private string _bodyKey;
+        // 文本用引用/长度比较，不拼进 key——拼 key 每次节拍都要复制整段正文。
+        private string _bodyText;
+        private string _bodyStyleKey;
         private string _thinkingKey;
         // 思考区增量重算门：流式期间小增量不整段重排（见 Bind 内注释）
         private long _thinkingRerenderedAt;
         private int _thinkingRenderedLength;
         /// <summary>思考区两次整段重排之间的最小增量（字符）。</summary>
         internal const int ThinkingRerenderDelta = 4000;
+        // 正文流式增量：上次真正写进 FCTB 的显示文本，以及样式全量重算的门（间隔/增量）
+        private string _bodyRendered;
+        private long _bodyRestyleAt;
+        private int _bodyRestyleLength;
+        private const int BodyRestyleIntervalMs = 400;
+        private const int BodyRestyleDelta = 2000;
         private bool bodyShown;                  // 正文有文字才占行：没字时只剩角色栏/思考区，不留空白文本框
         private bool thinkingVisible;            // 当前条目是否有思考区
         private bool thinkingHeaderShown;        // 是否显示折叠头（后续分片不显示）
@@ -58,6 +66,8 @@ namespace ChatFlow
         private bool actionsShown;
         /// <summary>本条正文里检出的表格（Bind 时算一次）：表格标签与点击回传的表格原文都基于它。</summary>
         private List<ChatMarkdown.ChatTable> _tables = [];
+        /// <summary>_tables 对应的正文实例：同一文本重新 Bind（换主题/改宽度）不重扫全文。</summary>
+        private string _tablesSource;
 
         /// <summary>表格标签的边长（DIP）：gutter 很窄，标签要小于它并给竖线留位置。</summary>
         internal const int TableTagSize = 12;
@@ -270,7 +280,8 @@ namespace ChatFlow
         /// <summary>主题/样式整体换过：丢掉文本渲染缓存，下一次 Bind 必须重新上色（文本本身没变时会被跳过）。</summary>
         internal void InvalidateBindCache()
         {
-            _bodyKey = null;
+            _bodyText = null;
+            _bodyStyleKey = null;
             _thinkingKey = null;
         }
 
@@ -320,13 +331,24 @@ namespace ChatFlow
             string body = ChatTextStyler.IndentPromptBlocks(item.Text);
             // 流式与收尾用不同的 key：长回复退回纯文本时，两段文本相同，只有收尾那一次才会
             // 补表格填充与隐藏标记（流式中源码还在变，不能改）
-            string bodyKey = (useMarkdown ? "md|" : "txt|") + (item.Turn.Streaming ? "s|" : "d|")
-                             + font + "|" + _bodyWidth + "|" + _bodyLeft + "|" + body;
-            bool bodyChanged = bodyKey != _bodyKey;
+            // 调色板也进 key：主题切换时不在视口内、没被重绑的行，上屏时要按新配色重排——
+            // RichTextBox 的字色/底色是渲染时烘进 RTF 的，不重排就留着上一个主题的底色（深色下一条白带）
+            string bodyStyleKey = (P?.GetHashCode() ?? 0) + "|" + (useMarkdown ? "md|" : "txt|")
+                                  + (item.Turn.Streaming ? "s|" : "d|")
+                                  + font + "|" + _bodyWidth + "|" + _bodyLeft;
+            bool bodyTextSame = ReferenceEquals(_bodyText, body)
+                                || (_bodyText != null && body.Length == _bodyText.Length
+                                    && string.Equals(_bodyText, body, StringComparison.Ordinal));
+            bool bodyChanged = !bodyTextSame || bodyStyleKey != _bodyStyleKey;
             // 表格标签：正文里检出表格就在它表头行的左侧边条挂一个小标签（点击用 LoopApp 渲染这张表）。
             // 流式中不挂（正文还在变，表格可能半截）；markdown 与纯文本两条路径都挂——长回复退回 FCTB 时
             // 表格同样按表格排版（ApplyMarkdownBody 会对齐），标签与所见一致。
-            _tables = item.Turn.Streaming ? [] : ChatMarkdown.FindTables(item.Text);
+            bool tablesChanged = !ReferenceEquals(_tablesSource, item.Text);
+            if (tablesChanged)
+            {
+                _tablesSource = item.Text;
+                _tables = item.Turn.Streaming ? [] : ChatMarkdown.FindTables(item.Text);
+            }
             if (useMarkdown)
             {
 #if NET8_0_OR_GREATER
@@ -337,14 +359,39 @@ namespace ChatFlow
             {
                 if (bodyChanged)
                 {
+                    // 流式只追加时走增量：全量 Text 赋值 + 全文重新着色是 O(全文) × 十余次正则，
+                    // 长回复每次节拍要 1 秒（见 chatflow-slow.log）。样式按间隔/增量阈值补算，
+                    // 期间新追加的部分暂用默认色，下一次补算修正。
+                    bool appended = item.Turn.Streaming && _bodyRendered != null
+                                    && body.Length > _bodyRendered.Length
+                                    && body.StartsWith(_bodyRendered, StringComparison.Ordinal);
                     var folds = ChatTextStyler.CaptureFolds(txt);
-                    txt.SetFontPreserveZoom(font);
-                    txt.SetTextCaretEnd(body);
-                    ChatTextStyler.ApplyBody(txt, body, item.Turn.Streaming, folds);
+                    if (!SameFont(txt.Font, font)) txt.SetFontPreserveZoom(font);
+                    if (appended)
+                    {
+                        txt.AppendText(body.Substring(_bodyRendered.Length));
+                    }
+                    else
+                    {
+                        txt.SetTextCaretEnd(body);
+                    }
+                    long now = Environment.TickCount64;
+                    if (!appended
+                        || now - _bodyRestyleAt >= BodyRestyleIntervalMs
+                        || body.Length - _bodyRestyleLength >= BodyRestyleDelta)
+                    {
+                        ChatTextStyler.ApplyBody(txt, body, item.Turn.Streaming, folds);
+                        _bodyRestyleAt = now;
+                        _bodyRestyleLength = body.Length;
+                    }
+                    // 光标放到最后（补算里的折叠恢复可能动过选区）
+                    if (appended) txt.PlaceCaretEnd();
+                    _bodyRendered = body;
                 }
-                txt.SetTableTags(_tables.Select(t => (t.StartLine, t.Text)).ToList());
+                if (tablesChanged) txt.SetTableTags(_tables.Select(t => (t.StartLine, t.Text)).ToList());
             }
-            _bodyKey = bodyKey;
+            _bodyText = body;
+            _bodyStyleKey = bodyStyleKey;
             // 必须排在渲染之后：markdown 块是这一步才建出来的，先 ShowMarkdown 只会遍历到空列表
             ShowMarkdown(useMarkdown);
             // 每次绑到 markdown 都补一次重测：池化行复用时上一行的排版状态不算数，
@@ -365,13 +412,17 @@ namespace ChatFlow
             // 思考区：有内容才显示折叠头；执行中的「思考中…」由末尾的动画行统一提示。
             // 长思维链拆片后的后续分片没有折叠头，展开态下直接铺开。
             bool thinkingBoxWasShown = thinkingBoxShown;
-            thinkingVisible = item.ThinkingText != null;
+            // 思考区全文一次取好：ThinkingText 每次访问都会重新拼接工具轨迹与推理全文，
+            // 同一 Bind 里用局部变量，别再取第二遍。
+            string thinkingText = item.ThinkingText;
+            thinkingVisible = thinkingText != null;
             thinkingHeaderShown = thinkingVisible && !item.IsThinkingContinuation;
             thinkingBoxShown = thinkingVisible && (item.ThinkingExpanded || item.IsThinkingContinuation);
             lblThinking.Visible = thinkingHeaderShown;
+            string thinkingHeader = item.ThinkingHeaderText;
             lblThinking.Text = item.ThinkingExpanded
-                ? "▼ " + item.ThinkingHeaderText + "（点击折叠）"
-                : "▶ " + item.ThinkingHeaderText + "（点击展开）";
+                ? "▼ " + thinkingHeader + "（点击折叠）"
+                : "▶ " + thinkingHeader + "（点击展开）";
             lblThinking.ForeColor = P != null ? P.ForeDim : Color.Gray;
             // 协作提示那一行整行铺淡黄底（含折叠头与展开后的全文），别在里面留一块白底；
             // 答复轮（含它的思考区）一律默认样式：宿主消息之后的思考不是「提示」本身。
@@ -385,24 +436,25 @@ namespace ChatFlow
                 txtThinking.ForeColor = fore;
                 txtThinking.BackColor = back;
             }
-            string thinkingKey = (thinkingBoxShown ? "1|" : "0|") + font + "|" + _contentWidth + "|" + (item.ThinkingText ?? "");
+            string thinkingKey = (P?.GetHashCode() ?? 0) + "|" + (thinkingBoxShown ? "1|" : "0|") + font + "|" + _contentWidth + "|" + (thinkingText ?? "");
             bool thinkingChanged = thinkingKey != _thinkingKey;
             // 流式期间思维链每 250ms 增量一次：整段 ApplyThinking + NeedRecalc(full) 是 O(全文) 的正则+FCTB 重排，
             // 长思维链（数万字）叠加节拍器会让 UI 线程长时间停摆。增量超过阈值才整段重算，小增量沿用上次排版。
             // 刚展开（上一次没显示）时必须重算：否则折叠期间的小增量会把旧文本当作全文铺出来。
             bool bigEnough = thinkingChanged
                 && (_thinkingRerenderedAt <= 0 || !thinkingBoxWasShown
-                    || Math.Abs((item.ThinkingText ?? "").Length - _thinkingRenderedLength) >= ThinkingRerenderDelta);
-            if (thinkingBoxShown && item.ThinkingText != null && bigEnough)
+                    || Math.Abs((thinkingText ?? "").Length - _thinkingRenderedLength) >= ThinkingRerenderDelta);
+            if (thinkingBoxShown && thinkingText != null && bigEnough)
             {
                 // 改文本会重建所有行（折叠标记与可见状态一起丢），先记下用户手动折/展开的块，重渲染后还原
                 var folds = ChatTextStyler.CaptureFolds(txtThinking);
-                txtThinking.SetFontPreserveZoom(GetThinkingFont(font));
-                txtThinking.SetTextCaretEnd(item.ThinkingText);
-                ChatTextStyler.ApplyThinking(txtThinking, item.ThinkingText, folds, item.ForceCodeCollapsed);
+                var thinkingFontNow = GetThinkingFont(font);
+                if (!SameFont(txtThinking.Font, thinkingFontNow)) txtThinking.SetFontPreserveZoom(thinkingFontNow);
+                txtThinking.SetTextCaretEnd(thinkingText);
+                ChatTextStyler.ApplyThinking(txtThinking, thinkingText, folds, item.ForceCodeCollapsed);
                 txtThinking.ContextMenuStrip = owner.ContextMenuStrip;
                 _thinkingRerenderedAt = Environment.TickCount64;
-                _thinkingRenderedLength = item.ThinkingText.Length;
+                _thinkingRenderedLength = thinkingText.Length;
             }
             if (thinkingBoxShown) _thinkingKey = thinkingKey;
             txtThinking.Visible = thinkingBoxShown;
@@ -501,29 +553,57 @@ namespace ChatFlow
                 {
                     var box = block.Code;
                     box.BackColor = owner.BackColor;
-                    box.Font = new Font(CodeFontFamily, font.Size, font.Style);
+                    string fontSpec = CodeFontFamily + "|" + font.Size + "|" + (int)font.Style;
+                    if (block.CodeFontSpec != fontSpec)
+                    {
+                        block.CodeFontSpec = fontSpec;
+                        box.Font = new Font(CodeFontFamily, font.Size, font.Style);
+                    }
                     box.Width = Math.Max(Dip(20), bodyWidth);
                     _ = box.Handle; // 强制创建句柄：RecalcWordWrap 仅在 Created 时执行
                     var language = FastColoredTextBoxNS.Text.LanguageDetector.StringToLanguage(lang ?? "");
                     if (box.Language != language) box.Language = language; // setter 内部重建样式并整段重算
-                    box.Text = content;
-                    box.NeedRecalc(true, true);
-                    // 冷加载历史：markdown 正文里的代码块也默认收起（正文块走 markdown 渲染，不经 ApplyBody 的折叠路径）
-                    if (collapseCode
-                        && content.Split('\n').Length > ChatTextStyler.MinCodeBlockContentLinesToCollapse)
-                        ChatTextStyler.TryCollapse(box, 0);
+                    // 内容没变就不重设文本与换行：流式节拍下 markdown 块每 250ms 走一遍这里
+                    if (!string.Equals(block.CodeContent, content, StringComparison.Ordinal))
+                    {
+                        block.CodeContent = content;
+                        box.Text = content;
+                        box.NeedRecalc(true, true);
+                        // 冷加载历史：markdown 正文里的代码块也默认收起（正文块走 markdown 渲染，不经 ApplyBody 的折叠路径）
+                        if (collapseCode
+                            && content.Split('\n').Length > ChatTextStyler.MinCodeBlockContentLinesToCollapse)
+                            ChatTextStyler.TryCollapse(box, 0);
+                    }
                 }
                 else
                 {
                     var prose = block.Prose;
                     prose.BackColor = owner.BackColor;
-                    prose.ForeColor = accentBody ? ChatTextStyler.NoticeFore
+                    Color fore = accentBody ? ChatTextStyler.NoticeFore
                         : P != null ? P.ChatFore : Color.FromArgb(0x1B, 0x26, 0x33);
-                    prose.Font = new Font(font, font.Style);
+                    if (prose.ForeColor != fore) prose.ForeColor = fore;
+                    string fontSpec = font.FontFamily.Name + "|" + font.Size + "|" + (int)font.Style;
+                    if (block.ProseFontSpec != fontSpec)
+                    {
+                        block.ProseFontSpec = fontSpec;
+                        prose.Font = new Font(font, font.Style);
+                    }
                     prose.Width = Math.Max(Dip(20), bodyWidth - Dip(FoldGutterWidth));
                     _ = prose.Handle;
-                    block.ProseSource = content;
-                    prose.SetMarkdown(content);
+                    // 主题换了必须按新配色重排：RichTextBox 的逐字符字色/底色是渲染时烘进 RTF 的，
+                    // 只改 ForeColor/BackColor 盖不住已烘进去的颜色（深色主题下会留一片浅色底）
+                    int themeStamp = P?.GetHashCode() ?? 0;
+                    if (block.ThemeStamp != themeStamp)
+                    {
+                        block.ThemeStamp = themeStamp;
+                        block.ProseSource = null;
+                    }
+                    if (!string.Equals(block.ProseSource, content, StringComparison.Ordinal))
+                    {
+                        block.ProseSource = content;
+                        prose.SetMarkdown(content);
+                        ChatMarkdown.RecolorCodeChip(prose, owner.BackColor);
+                    }
                     // 宿主声明的首句（预算/上限、空正文/拦截、停止/中断、压缩进度）：强调色加粗
                     if (i == 0) ChatTextStyler.ApplyNoticeHead(prose, text);
                 }
@@ -752,8 +832,12 @@ namespace ChatFlow
 
         public void ApplyFont(Font font)
         {
-            txt.SetFontPreserveZoom(font);
-            if (txtThinking.Visible) txtThinking.SetFontPreserveZoom(GetThinkingFont(font));
+            if (!SameFont(txt.Font, font)) txt.SetFontPreserveZoom(font);
+            if (txtThinking.Visible)
+            {
+                var thinking = GetThinkingFont(font);
+                if (!SameFont(txtThinking.Font, thinking)) txtThinking.SetFontPreserveZoom(thinking);
+            }
 #if NET8_0_OR_GREATER
             foreach (var block in _blocks)
                 if (block.IsCode)
@@ -761,9 +845,26 @@ namespace ChatFlow
 #endif
         }
 
-        /// <summary>思考区专用字体：比正文小一号、斜体，与正式答复明确区分。</summary>
+        private Font thinkingFont;
+        private string thinkingFontKey;
+
+        /// <summary>思考区专用字体：比正文小一号、斜体，与正式答复明确区分。
+        /// 按字体键缓存：Bind 每个节拍都会取，new Font 每次都是一个要等 GC 的 GDI 句柄。</summary>
         private Font GetThinkingFont(Font body)
-            => new(body.FontFamily, Math.Max(6f, body.Size - 1f), FontStyle.Italic);
+        {
+            string key = body.Name + "|" + body.Size.ToString("0.##") + "|" + body.Style;
+            if (thinkingFont != null && thinkingFontKey == key) return thinkingFont;
+            thinkingFont?.Dispose();
+            thinkingFont = new Font(body.FontFamily, Math.Max(6f, body.Size - 1f), FontStyle.Italic);
+            thinkingFontKey = key;
+            return thinkingFont;
+        }
+
+        /// <summary>两个字体是否同款（族/字号/样式/单位/字符集）：同款就不必再给 FCTB 克隆一份。</summary>
+        private static bool SameFont(Font a, Font b)
+            => ReferenceEquals(a, b)
+               || (a != null && b != null && a.Name == b.Name && a.Size == b.Size
+                   && a.Style == b.Style && a.Unit == b.Unit && a.GdiCharSet == b.GdiCharSet);
 
         /// <summary>流式更新文本（不重置复选框/角色）。光标置末尾，无选区。</summary>
         public void UpdateText(string fullText)
@@ -774,6 +875,10 @@ namespace ChatFlow
             var folds = ChatTextStyler.CaptureFolds(txt);
             txt.SetTextCaretEnd(body);
             ChatTextStyler.ApplyBody(txt, body, Item.Turn.Streaming, folds);
+            // 绕过 Bind 直接改了文本：让下次 Bind 按全量重绑，别把这次的内容当成增量起点
+            _bodyRendered = body;
+            _bodyText = body;
+            _bodyStyleKey = null;
             _binding = false;
         }
 
@@ -821,13 +926,14 @@ namespace ChatFlow
         }
 
         /// <summary>在当前宽度/字体下重测本行高度（含角色栏与留白）。
-        /// recalcCode=false 用于刚 Bind 完的补测：代码块那时已经重算过，再算一遍只是白烧时间。</summary>
-        public int Remeasure(bool recalcCode = true)
+        /// recalcCode=false 用于刚 Bind 完的补测：代码块那时已经重算过，再算一遍只是白烧时间。
+        /// recalcBody=false 同理用于正文：Bind 末尾已 NeedRecalc，补测不必再全量重排一遍。</summary>
+        public int Remeasure(bool recalcCode = true, bool recalcBody = true)
         {
             if (!markdownMode)
             {
                 _ = txt.Handle;
-                txt.NeedRecalc(true, true);
+                if (recalcBody) txt.NeedRecalc(true, true);
             }
 #if NET8_0_OR_GREATER
             else if (recalcCode)
@@ -955,6 +1061,8 @@ namespace ChatFlow
                 actionHide.Stop();
                 actionHide.Dispose();
                 tableTip.Dispose();
+                thinkingFont?.Dispose();
+                thinkingFont = null;
 #if NET8_0_OR_GREATER
                 foreach (var block in _blocks)
                 {
@@ -1080,7 +1188,10 @@ namespace ChatFlow
                         {
                             block.Prose.Width = proseW;
                             if (!string.IsNullOrEmpty(block.ProseSource))
+                            {
                                 block.Prose.SetMarkdown(block.ProseSource);
+                                ChatMarkdown.RecolorCodeChip(block.Prose, owner.BackColor);
+                            }
                         }
                         h = BlockHeight(block);
                         block.Wrap.SetBounds(bodyX, stackY, Dip(FoldGutterWidth), h);
@@ -1125,6 +1236,13 @@ namespace ChatFlow
             public GutterTagPanel Wrap;
             /// <summary>散文段的 markdown 原文：宽度变了要按新宽度重排（见 LayoutContent）。</summary>
             public string ProseSource;
+            /// <summary>已应用的字体规格（family|size|style）：相同就不再赋 Font（赋字体都会全量重排）。</summary>
+            public string CodeFontSpec;
+            public string ProseFontSpec;
+            /// <summary>代码块已渲染的原文：内容没变就不重算换行。</summary>
+            public string CodeContent;
+            /// <summary>散文段渲染时的主题标识：主题变了要按新配色重排（RichTextBox 的颜色烘在 RTF 里）。</summary>
+            public int ThemeStamp;
             public bool IsCode => Code != null;
             public Control Box => (Control)Code ?? Prose;
         }
@@ -1382,9 +1500,18 @@ namespace ChatFlow
                 ContextMenuRequested?.Invoke(PointToScreen(e.Location));
         }
 
-        /// <summary>应用外部字体（克隆，避免共享实例被 FCTB 释放）。</summary>
+        /// <summary>应用外部字体（克隆，避免共享实例被 FCTB 释放）。字体没变时直接返回：
+        /// FCTB 的 Font setter 每次都会 Clone 并重算全部字符宽度与换行，流式路径每节拍都会走到这里。</summary>
         public void SetFontPreserveZoom(Font font)
-            => Font = new Font(font, font.Style);
+        {
+            if (font == null) return;
+            var cur = Font;
+            if (cur != null && cur.Style == font.Style
+                && cur.FontFamily.Name == font.FontFamily.Name
+                && Math.Abs(cur.Size - font.Size) < 0.01f)
+                return;
+            Font = new Font(font, font.Style);
+        }
 
         /// <summary>赋文本并把光标收到末尾（供流式填充与滚动定位）。
         /// 注：FCTB 的 Text setter 现已自行收拢选区（Vax-FCTB ≥2.19 起，见 FctbSelectionTests），
@@ -1399,7 +1526,9 @@ namespace ChatFlow
         public void PlaceCaretEnd()
         {
             GoEnd();
-            Selection.Start = Selection.End;
+            // GoEnd 只移动 Start；把 End 收到 Start 才是「光标在末尾且无选区」。
+            // 反过来（Start = End）在选区未收拢时会退回到旧 End，光标留在原处。
+            Selection.End = Selection.Start;
         }
     }
 
@@ -1418,16 +1547,39 @@ namespace ChatFlow
         private List<ChatTextStyler.ChatLink> linkSpans;
         private readonly Cursor plainCursor;
         private Font linkFont;
+        private bool linkStyleDirty;
 
         public MarkdownRowTextBox()
         {
             plainCursor = Cursor ?? Cursors.Default;
-            // MarkdownTextBox 渲染完再把 URL / 图片路径标成超链接外观（它自己关掉了 DetectUrls）
-            TextChanged += (_, _) => { linkSpans = null; ApplyLinkStyle(); };
+            // MarkdownTextBox 渲染完再把 URL / 图片路径标成超链接外观（它自己关掉了 DetectUrls）。
+            // 只置脏、绘制前统一应用一次：SetMarkdown 内部可能连发多次 TextChanged，逐次重设链接是白做。
+            TextChanged += (_, _) => { linkSpans = null; linkStyleDirty = true; };
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            if (linkStyleDirty)
+            {
+                linkStyleDirty = false;
+                ApplyLinkStyle();
+            }
+            base.OnPaint(e);
         }
 
         /// <summary>当前渲染文本中的可点击链接（按纯文本偏移，与 GetCharIndexFromPosition 同坐标系）。</summary>
-        private List<ChatTextStyler.ChatLink> LinkSpans => linkSpans ??= ChatTextStyler.CollectLinks(Text);
+        private List<ChatTextStyler.ChatLink> LinkSpans
+            => linkSpans ??= LooksLikeLink(Text) ? ChatTextStyler.CollectLinks(Text) : [];
+
+        /// <summary>文本里有没有链接形状的粗判据：CollectLinks 要物化全文再逐行扫描，
+        /// 没有链接的正文（绝大多数）直接跳过。</summary>
+        private static bool LooksLikeLink(string text)
+            => text != null
+               && (text.IndexOf("://", StringComparison.Ordinal) >= 0
+                   || text.IndexOf(":/", StringComparison.Ordinal) >= 0
+                   || text.IndexOf(":\\", StringComparison.Ordinal) >= 0
+                   || text.IndexOf("\\\\", StringComparison.Ordinal) >= 0
+                   || text.IndexOf('@') >= 0);
 
         private void ApplyLinkStyle()
         {
@@ -1446,17 +1598,30 @@ namespace ChatFlow
             Select(selStart, selLength);
         }
 
+        /// <summary>CDS.Markdown 把行内代码/缩进代码的底写死成浅灰 (240,240,240)，深色主题下是一块
+        /// 刺眼的浅色底。渲染完把 RTF 颜色表里这一项换成与主题一致的代码底色（浅色主题不用换）。</summary>
+        public void FixCodeChipColor() => ChatMarkdown.RecolorCodeChip(this, BackColor);
+
+
         protected override void OnFontChanged(EventArgs e)
         {
             linkFont?.Dispose();
             linkFont = null;
             base.OnFontChanged(e);
+            // 字体换了链接字体要重建并重新上色（原先只清字体，链接停在旧样式）
+            linkStyleDirty = true;
         }
+
+        private int lastMouseChar = -1;
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
-            bool overLink = ChatTextStyler.LinkAt(LinkSpans, GetCharIndexFromPosition(e.Location)) != null;
+            // 同一字符内移动不重复扫描：PointToPlace/链接查找都是按字符线性累加
+            int charIndex = GetCharIndexFromPosition(e.Location);
+            if (charIndex == lastMouseChar) return;
+            lastMouseChar = charIndex;
+            bool overLink = ChatTextStyler.LinkAt(LinkSpans, charIndex) != null;
             if ((Cursor == Cursors.Hand) != overLink)
                 Cursor = overLink ? Cursors.Hand : plainCursor;
         }
