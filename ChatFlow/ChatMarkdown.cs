@@ -184,6 +184,9 @@ namespace ChatFlow
         /// </summary>
         internal static int MaxChars { get; set; } = 3000;
 
+        /// <summary>UseMarkdown 判定次数（仅测试断言缓存命中用；生产只读）。</summary>
+        internal static long DecisionCount;
+
         /// <summary>工具行（执行中提示 " >> Tool[args]" / 旧格式 "» tool(args)"）。</summary>
         private static readonly Regex ToolFlashLine = new(@"^[ \t]*(?:»|>>[ \t])", RegexOptions.Compiled);
 
@@ -204,10 +207,18 @@ namespace ChatFlow
 
         /// <summary>这一段正文该走 markdown 渲染还是带样式的纯文本（流式中/工具行提示/过长/段太多都退回纯文本）。</summary>
         public static bool UseMarkdown(string text, bool streaming)
+            => UseMarkdown(text, streaming, out _);
+
+        /// <summary>同上，但把分段结果一并算出：Bind 里判定与渲染共用一次 SplitSegments，避免同一正文拆两遍。</summary>
+        public static bool UseMarkdown(string text, bool streaming, out List<(bool IsCode, string Content, string Lang)> segments)
         {
+            DecisionCount++;
+            segments = null;
             if (streaming || string.IsNullOrEmpty(text) || text.Length > MaxChars) return false;
             if (IsToolFlash(text)) return false;
-            return IsMarkdown(text) && SplitSegments(text).Count <= MaxSegments;
+            if (!IsMarkdown(text)) return false;
+            segments = SplitSegments(text);
+            return segments.Count <= MaxSegments;
         }
 
         /// <summary>把 markdown 文本切成「散文段 / 围栏代码段」：散文交 MarkdownTextBox，代码段交 FCTB 按语言渲染。

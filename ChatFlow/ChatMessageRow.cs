@@ -68,6 +68,18 @@ namespace ChatFlow
         private List<ChatMarkdown.ChatTable> _tables = [];
         /// <summary>_tables 对应的正文实例：同一文本重新 Bind（换主题/改宽度）不重扫全文。</summary>
         private string _tablesSource;
+        // markdown 判定与分段缓存：UseMarkdown 每次要整段分行 + SplitSegments 再整段分行，流式每 250ms
+        // 一次 Bind、文本没变也会重判；同一正文在同一次 Bind 里判定与渲染还会拆两遍。这里按文本实例缓存
+        // 判定结果与分段，命中就直接复用（表格沿用 _tablesSource 缓存，不重复造）。
+        // 主题色/调色板不入键：换主题已由 bodyStyleKey 强制 bodyChanged，渲染路径会重排。
+        private string _mdSource;                 // 判定所用的正文实例（IndentPromptBlocks 之后的显示文本）
+        private bool _mdStreaming;                // 判定时的流式标志
+        private bool _mdReady;                    // 判定时的 MarkdownReady（滚动暂停会翻转 useMarkdown）
+        private bool _mdFailed;                   // 失败说明等强制纯文本的标记
+        private bool _mdUseMarkdown;
+#if NET8_0_OR_GREATER
+        private List<(bool IsCode, string Content, string Lang)> _mdSegments;
+#endif
 
         /// <summary>表格标签的边长（DIP）：gutter 很窄，标签要小于它并给竖线留位置。</summary>
         internal const int TableTagSize = 12;
@@ -326,15 +338,33 @@ namespace ChatFlow
             bool accentBody = failed
                               || (!item.IsUser && ChatTextStyler.IsGuardStop(item.Text))
                               || item.IsStatusLine;
-            bool useMarkdown =
-#if NET8_0_OR_GREATER
-                // 失败说明不是模型正文：不走 markdown，按纯文本弱化显示（前缀另行染深红）
-                !failed && owner.MarkdownReady && ChatMarkdown.UseMarkdown(item.Text, item.Turn.Streaming);
-#else
-                false;
-#endif
             // 提示词块整段缩进后再上样式（缩进只作用于显示文本，模型原文不动）
             string body = ChatTextStyler.IndentPromptBlocks(item.Text);
+            // markdown 判定缓存：同一正文（含流式文本未变、主题重绑、滚动暂停恢复）不重跑
+            // IsMarkdown/SplitSegments 的整段分行；文本实例变了才重新判定并拆一次段。
+            // 失败说明不是模型正文：不走 markdown，按纯文本弱化显示（前缀另行染深红）。
+            bool mdCacheHit = ReferenceEquals(_mdSource, body)
+                              && _mdStreaming == item.Turn.Streaming
+                              && _mdReady == owner.MarkdownReady
+                              && _mdFailed == failed;
+            bool useMarkdown = false;
+            if (!mdCacheHit)
+            {
+                _mdSource = body;
+                _mdStreaming = item.Turn.Streaming;
+                _mdReady = owner.MarkdownReady;
+                _mdFailed = failed;
+#if NET8_0_OR_GREATER
+                useMarkdown = _mdUseMarkdown = !failed && owner.MarkdownReady
+                              && ChatMarkdown.UseMarkdown(item.Text, item.Turn.Streaming, out _mdSegments);
+#else
+                useMarkdown = _mdUseMarkdown = false;
+#endif
+            }
+            else
+            {
+                useMarkdown = _mdUseMarkdown;
+            }
             // 流式与收尾用不同的 key：长回复退回纯文本时，两段文本相同，只有收尾那一次才会
             // 补表格填充与隐藏标记（流式中源码还在变，不能改）
             // 调色板也进 key：主题切换时不在视口内、没被重绑的行，上屏时要按新配色重排——
@@ -358,7 +388,7 @@ namespace ChatFlow
             if (useMarkdown)
             {
 #if NET8_0_OR_GREATER
-                if (bodyChanged) BindMarkdownSegments(item.Text, font, _bodyWidth, accentBody, item.ForceCodeCollapsed);
+                if (bodyChanged) BindMarkdownSegments(item.Text, font, _bodyWidth, _mdSegments, accentBody, item.ForceCodeCollapsed);
 #endif
             }
             else
@@ -536,11 +566,11 @@ namespace ChatFlow
 
 #if NET8_0_OR_GREATER
         /// <summary>markdown 模式绑定：散文与围栏代码段按原文顺序各成一块，散文交给 MarkdownTextBox，
-        /// 代码交给等宽 FCTB（按语言高亮）。块按索引池化复用，块类型变了才重建。</summary>
-        private void BindMarkdownSegments(string text, Font font, int bodyWidth, bool accentBody = false,
-            bool collapseCode = false)
+        /// 代码交给等宽 FCTB（按语言高亮）。块按索引池化复用，块类型变了才重建。
+        /// <paramref name="segments"/> 由 Bind 里的判定缓存给出：判定与渲染共用一次 SplitSegments。</summary>
+        private void BindMarkdownSegments(string text, Font font, int bodyWidth, List<(bool IsCode, string Content, string Lang)> segments,
+            bool accentBody = false, bool collapseCode = false)
         {
-            var segments = ChatMarkdown.SplitSegments(text);
             while (_blocks.Count > segments.Count) RemoveBlockAt(_blocks.Count - 1);
             for (int i = 0; i < segments.Count; i++)
             {
@@ -883,6 +913,7 @@ namespace ChatFlow
             _bodyRendered = body;
             _bodyText = body;
             _bodyStyleKey = null;
+            _mdSource = null;   // 正文已变：markdown 判定缓存作废，下次 Bind 重新判定
             _binding = false;
         }
 

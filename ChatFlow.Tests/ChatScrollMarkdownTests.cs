@@ -481,5 +481,81 @@ namespace ChatFlow.Tests
                 host.Hide();
             }
         }
+
+        // ============ markdown 判定缓存（F-f7fec635）：同一正文重复 Bind 不再重跑整段判定 ============
+
+        /// <summary>同一文本连续 Bind：第二次不再走 UseMarkdown 判定（命中 _mdSource 引用缓存），
+        /// 判定计数保持 1。主题重绑、宽度变化也命中——判定与主题无关。</summary>
+        [StaFact]
+        public void SameTextRebind_HitsMarkdownDecisionCache()
+        {
+            using var flow = new ChatFlowControl();
+            using var row = new ChatMessageRow(flow);
+            using var host = new WF.Form { Size = new System.Drawing.Size(900, 400) };
+            host.Controls.Add(row);
+            host.Show();
+            try
+            {
+                var turn = new ChatTurn
+                {
+                    User = new ChatMessage("user", "问"),
+                    Assistant = new ChatMessage("assistant", Markdown(0)),
+                };
+                var item = new ChatFlowItem(turn, ChatFlowItemKind.Assistant);
+                var font = new System.Drawing.Font("Consolas", 9.75F);
+
+                long before = ChatMarkdown.DecisionCount;
+                row.Bind(item, font, 600);
+                long afterFirst = ChatMarkdown.DecisionCount;
+                row.Bind(item, font, 610);            // 宽度变化：命中判定缓存
+                row.Bind(item, font, 600);            // 原样重绑：命中判定缓存
+                long afterLast = ChatMarkdown.DecisionCount;
+
+                Assert.True(row.IsMarkdownRendered);
+                Assert.Equal(1, afterFirst - before);
+                Assert.Equal(1, afterLast - before);  // 三次 Bind 只有第一次真正判定
+            }
+            finally
+            {
+                host.Hide();
+            }
+        }
+
+        /// <summary>流式文本变化（追加）后重新判定：缓存键随文本实例变化失效，新文本重判一次。</summary>
+        [StaFact]
+        public void StreamingTextGrow_ReDecidesOnce()
+        {
+            using var flow = new ChatFlowControl();
+            using var row = new ChatMessageRow(flow);
+            using var host = new WF.Form { Size = new System.Drawing.Size(900, 400) };
+            host.Controls.Add(row);
+            host.Show();
+            try
+            {
+                var turn = new ChatTurn
+                {
+                    Streaming = true,
+                    User = new ChatMessage("user", "问"),
+                    Assistant = new ChatMessage("assistant", "第一段"),
+                };
+                var item = new ChatFlowItem(turn, ChatFlowItemKind.Assistant);
+                var font = new System.Drawing.Font("Consolas", 9.75F);
+
+                long before = ChatMarkdown.DecisionCount;
+                row.Bind(item, font, 600);              // 流式纯文本：判定一次（结果 false）
+                long first = ChatMarkdown.DecisionCount;
+                row.Bind(item, font, 600);                    // 文本没变：命中缓存
+                turn.Assistant.Text = "第一段\\n\\n## 标题\\n\\n- 一\\n- 二";
+                row.Bind(item, font, 600);                    // 文本变了：重新判定一次
+                long second = ChatMarkdown.DecisionCount;
+
+                Assert.Equal(1, first - before);
+                Assert.Equal(2, second - before);             // 追加后只多一次
+            }
+            finally
+            {
+                host.Hide();
+            }
+        }
     }
 }
