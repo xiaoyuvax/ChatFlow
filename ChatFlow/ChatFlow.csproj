@@ -9,7 +9,7 @@
     <LangVersion>13</LangVersion>
     <RootNamespace>ChatFlow</RootNamespace>
     <AssemblyName>ChatFlow</AssemblyName>
-    <Version>0.1.70</Version>
+    <Version>0.1.71</Version>
     <NoWarn>WFO1000</NoWarn>
     <Authors>Xiaoyuvax</Authors>
     <Description>WinForms virtualized chat / streaming view: only the rows near the viewport are instantiated and off-screen rows are pooled, so long conversations and high-frequency token streaming stay smooth. Markdown rendering, thinking and tool-call trace, clickable links, turn-level selection, theme seam.</Description>

@@ -244,11 +244,12 @@ namespace ChatFlow.Tests
             turn.Phases.Add((2, 2, "想二三", "两句"));
 
             var first = new ChatFlowItem(turn, ChatFlowItemKind.Assistant) { Phase = 0 };
-            Assert.Equal("思考与工具过程 · 第 1 步", first.ThinkingHeaderText);
+            // 步号 + 本段思维首行：只看步数看不出这一段在干什么
+            Assert.Equal("思考与工具过程 · 第 1 步 · 想一", first.ThinkingHeaderText);
 
             // 两步并成一段时标出范围，别只标起始步
             var merged = new ChatFlowItem(turn, ChatFlowItemKind.Assistant) { Phase = 1 };
-            Assert.Equal("思考与工具过程 · 第 2–3 步", merged.ThinkingHeaderText);
+            Assert.Equal("思考与工具过程 · 第 2–3 步 · 想二三", merged.ThinkingHeaderText);
         }
 
         [Fact]

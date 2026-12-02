@@ -2587,7 +2587,8 @@ public sealed class ChatLinkClickedEventArgs : EventArgs
         }
 
         /// <summary>思考区折叠头文本：固定标题 + 本次任务汇总（步数与总耗时）。
-        /// 纯推理回话没有工具步骤 → 退回旧行为：附上思考首行摘要，展开前也能看到内容开头。</summary>
+        /// 纯推理回话没有工具步骤 → 退回旧行为：附上思考首行摘要，展开前也能看到内容开头。
+        /// 按步分段的每一段同样附本段首行：只标「第 N 步」看不出这一段在干什么。</summary>
         public string ThinkingHeaderText
         {
             get
@@ -2595,14 +2596,15 @@ public sealed class ChatLinkClickedEventArgs : EventArgs
                 const string title = "思考与工具过程";
                 if (IsUser && Notice) return NoticeTitle(Turn.UserText);
                 if (IsUser) return title;
-                // 按步分段：每段标出它覆盖的步（一次模型请求一步）；合并过的段标范围
+                // 按步分段：每段标出它覆盖的步（一次模型请求一步）；合并过的段标范围。
+                // 只有步数看不出这一段在干什么，仍附上本段思维首行（与按轮/后续分段同一口径）。
                 if (Phase >= 0 && Phase < Turn.Phases.Count && Turn.Phases[Phase].Step > 0)
                 {
                     var segment = Turn.Phases[Phase];
                     int last = segment.Step + Math.Max(1, segment.StepSpan) - 1;
-                    return last > segment.Step
-                        ? $"{title} · 第 {segment.Step}–{last} 步"
-                        : $"{title} · 第 {segment.Step} 步";
+                    string stepLabel = last > segment.Step ? $"第 {segment.Step}–{last} 步" : $"第 {segment.Step} 步";
+                    string stepPreview = FirstLine(ThinkingText);
+                    return stepPreview == null ? $"{title} · {stepLabel}" : $"{title} · {stepLabel} · {stepPreview}";
                 }
                 if (Phase > 0)
                 {
@@ -2646,7 +2648,9 @@ public sealed class ChatLinkClickedEventArgs : EventArgs
         private static string FirstLine(string text)
         {
             if (string.IsNullOrWhiteSpace(text)) return null;
-            string first = text.Split('\n')[0].Trim();
+            // 不整段 Split：按步分段后每段都要取一次，几万字的思维链 Split 出全部行纯属白做
+            int cut = text.IndexOf('\n');
+            string first = (cut < 0 ? text : text[..cut]).Trim();
             if (first.Length == 0) return null;
             return first.Length <= 60 ? first : first[..60] + "…";
         }
