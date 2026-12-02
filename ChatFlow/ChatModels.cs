@@ -200,9 +200,74 @@ namespace ChatFlow
         }
 
         /// <summary>宿主拼在用户消息前面的说明块（技能展开、TCF 启用提示）：界面按宿主消息样式单独显示；
-        /// 文本本身仍整条作为这一轮的用户消息，只是正文区只画用户自己写的部分。</summary>
+        /// 文本本身仍整条作为这一轮的用户消息，只是正文区只画用户自己写的部分。
+        /// 不用调用方逐个赋值：<see cref="HostPrefixOf"/> 在首次读取时按正文首行标记自己算一次
+        /// （壳的装配路径有三条，漏一条就会把整块提示画进用户气泡、把自己那句话挤到看不见）。</summary>
         [JsonIgnore]
-        public string HostPrefix { get; set; } = string.Empty;
+        public string HostPrefix
+        {
+            get
+            {
+                if (_hostPrefixResolved) return _hostPrefix;
+                _hostPrefixResolved = true;
+                return _hostPrefix = HostPrefixOf(UserText);
+            }
+            set
+            {
+                _hostPrefix = value ?? string.Empty;
+                _hostPrefixResolved = true;
+            }
+        }
+        private string _hostPrefix = string.Empty;
+        private bool _hostPrefixResolved;
+
+        /// <summary>宿主说明块的首行标记：与 OpenLoop.Core.Agent.HostPrompt.Leads 同一口径
+        /// （ChatFlow 不引用 Core，两边各自保留一份；改标记时一起改）。</summary>
+        private static readonly string[] HostLeads = ["[目标编辑面] ", "使用技能「"];
+
+        /// <summary>
+        /// 按首行标记切出宿主说明块（首个空行之前）；没有标记、或切完没有用户正文时返回空串。
+        /// shortcut: 以首个空行作为说明块与正文的分界，说明块内部加空行会切错。
+        /// </summary>
+        private static string HostPrefixOf(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return string.Empty;
+            if (!Array.Exists(HostLeads, lead => text.StartsWith(lead, StringComparison.Ordinal)))
+                return string.Empty;
+            int at = 0;
+            while (at < text.Length)
+            {
+                string rest = text[at..];
+                if (!Array.Exists(HostLeads, lead => rest.StartsWith(lead, StringComparison.Ordinal))) break;
+                int sep = BlankLineEnd(rest);
+                if (sep < 0) break;
+                at += sep;
+            }
+            if (at == 0) return string.Empty;
+            string body = text[at..].TrimStart('\r', '\n');
+            // 只剩宿主说明、没有用户正文：不切，免得留下一个空的用户气泡
+            return body.Length == 0 ? string.Empty : text[..at].TrimEnd('\r', '\n');
+        }
+
+        /// <summary>首个空行（两个连续换行）之后的偏移；没有返回 -1。CRLF/LF 都认。</summary>
+        private static int BlankLineEnd(string text)
+        {
+            for (int i = 0; i < text.Length;)
+            {
+                int len = BreakLength(text, i);
+                if (len == 0) { i++; continue; }
+                int next = i + len;
+                if (BreakLength(text, next) > 0) return next + BreakLength(text, next);
+                i = next;
+            }
+            return -1;
+        }
+
+        private static int BreakLength(string text, int i)
+            => i >= text.Length ? 0
+                : text[i] == '\r' ? (i + 1 < text.Length && text[i + 1] == '\n' ? 2 : 1)
+                : text[i] == '\n' ? 1
+                : 0;
 
         /// <summary>用户自己写的那段（去掉宿主说明块）；正文与「最宽行」都按它算。</summary>
         [JsonIgnore]
