@@ -185,7 +185,8 @@ namespace ChatFlow
             for (int i = 0; i < items.Count; i++)
             {
                 var turn = items[i].Turn;
-                if (turn == null || ReferenceEquals(turn, last)) continue;
+                // 轮内宿主消息（后台回调）的 Turn 是替身：整条跳过，别把父轮的块切成两段（会多画一条刻度）
+                if (turn == null || turn.IsNote || ReferenceEquals(turn, last)) continue;
                 last = turn;
                 if (turn.User == null) continue;   // 没有用户输入的轮（卡片/链接/末尾指示行）不画刻度
                 scrollTickCache.Add((prefixSum[i], turn));

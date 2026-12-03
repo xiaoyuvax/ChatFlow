@@ -88,7 +88,7 @@ namespace ChatFlow
             if (IsDisposed || pick == null || DataSource == null) return;
             var turns = new List<ChatTurn>();
             foreach (var turn in DataSource.Turns)
-                if (turn?.User != null) turns.Add(turn);
+                if (turn?.User != null && !turn.IsNote) turns.Add(turn);
             if (turns.Count == 0) return;
 
             var entries = new List<(ChatTurn Turn, string Text)>(turns.Count);

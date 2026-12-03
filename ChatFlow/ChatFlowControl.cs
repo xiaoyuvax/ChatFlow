@@ -496,7 +496,7 @@ namespace ChatFlow
                 int headerY = prefixSum[i] + Dip((ChatMessageRow.HasTopPad(item) ? ChatMessageRow.MessageTopPad : 0) + 2);
                 // 长过程会被拆成多片（只有第一片有折叠头）：块的底部要算到同一轮的最后一片
                 int last = i;
-                while (last + 1 < items.Count && items[last + 1].Turn == item.Turn) last++;
+                while (last + 1 < items.Count && ReferenceEquals(BlockTurnOf(items[last + 1]), BlockTurnOf(item))) last++;
                 if (headerY >= viewTop || prefixSum[last + 1] <= viewTop) continue;
                 target = item;
             }
@@ -831,8 +831,41 @@ namespace ChatFlow
             {
                 User = new ChatMessage("user", key),
                 Notice = true,
-                NoticeKind = string.IsNullOrWhiteSpace(note.Kind) ? "background" : note.Kind
+                NoticeKind = string.IsNullOrWhiteSpace(note.Kind) ? "background" : note.Kind,
+                IsNote = true,
+                NoteOwner = turn
             };
+        }
+
+        /// <summary>每条宿主消息该排在哪个分段之后：-1 = 整轮末尾（压缩摘要 / 旧记录），-2 = 所有分段之前（开轮就插进来的），
+        /// 其余 = 该分段下标。判据是消息插入时这一轮已经开始的模型请求数 <see cref="ChatNote.Step"/>：
+        /// 排在「起点不晚于它的最后那一段」之后（那一刻已经有内容的分段都算在它前面）。</summary>
+        internal static int[] NoteAnchors(ChatTurn turn)
+        {
+            var notes = turn?.Notes;
+            if (notes == null || notes.Count == 0) return [];
+            var result = new int[notes.Count];
+            for (int i = 0; i < notes.Count; i++)
+            {
+                var note = notes[i];
+                // 上下文压缩摘要落在被压缩的内容下方；分段没有步号（旧记录 / 按轮分段）时只能放末尾
+                if (note == null || note.Step is not { } step || string.Equals(note.Kind, "compact", StringComparison.OrdinalIgnoreCase)
+                    || turn.Phases.Count == 0 || turn.Phases[0].Step <= 0)
+                {
+                    result[i] = -1;
+                    continue;
+                }
+                int phaseIdx = -2;   // 第 0 步（还没发过请求）就插进来的：排在最前面
+                for (int p = 0; p < turn.Phases.Count; p++)
+                {
+                    int start = turn.Phases[p].Step;
+                    if (start <= 0) break;
+                    if (start > step) break;
+                    phaseIdx = p;
+                }
+                result[i] = phaseIdx;
+            }
+            return result;
         }
 
         private void RebuildItems()
@@ -871,18 +904,36 @@ namespace ChatFlow
                         // 有分段就一段一条：正文之后的新思维因此落到新的折叠区、排在正文下面；旧数据退回整轮一条
                         if (turn.Phases.Count > 0)
                         {
+                            // 轮内宿主消息（后台回调）按插入时的步号插在对应分段之后：新步不断在上面产生，
+                            // 回调全堆到整轮末尾会与发生顺序错位（用户不知它插在哪一步）。
+                            int[] anchors = NoteAnchors(turn);
+                            var notes = turn.Notes ?? [];
+                            // 开轮时（还一步都没走）就插进来的宿主消息排在第一段之前
+                            for (int n = 0; n < notes.Count; n++)
+                                if (anchors[n] == -2)
+                                    items.Add(new ChatFlowItem(NoteTurn(turn, notes[n]), ChatFlowItemKind.User));
                             ChatFlowItem last = null;
                             for (int p = 0; p < turn.Phases.Count; p++)
+                            {
                                 last = AddAssistantPiece(turn, p) ?? last;
+                                for (int n = 0; n < notes.Count; n++)
+                                    if (anchors[n] == p)
+                                        items.Add(new ChatFlowItem(NoteTurn(turn, notes[n]), ChatFlowItemKind.User));
+                            }
                             if (last != null) lastMessage = last;
                         }
                         else lastMessage = AddAssistantPiece(turn, -1) ?? lastMessage;
                     }
                     if (lastMessage != null) lastMessage.IsPairEnd = true;
-                    // 轮内插进来的宿主消息（后台回调 / 上下文压缩）：放在本轮答复之后单独成行，
-                    // 不夹在用户消息与答复之间（压缩摘要要落在被压缩的内容下方）
-                    foreach (var note in turn.Notes ?? [])
-                        items.Add(new ChatFlowItem(NoteTurn(turn, note), ChatFlowItemKind.User));
+                    // 没有步锚点的宿主消息（上下文压缩摘要 / 旧记录 / 按轮分段）仍放在整轮答复之后：
+                    // 压缩摘要要落在被压缩的内容下方
+                    {
+                        int[] anchors = turn.Phases.Count > 0 ? NoteAnchors(turn) : null;
+                        var notes = turn.Notes ?? [];
+                        for (int n = 0; n < notes.Count; n++)
+                            if (anchors == null || anchors[n] == -1)
+                                items.Add(new ChatFlowItem(NoteTurn(turn, notes[n]), ChatFlowItemKind.User));
+                    }
 
                     foreach (var survey in surveys.Where(s => s.AnchorTurnIndex == index))
                         items.Add(new ChatFlowItem(turn, ChatFlowItemKind.Card) { Survey = survey });
@@ -915,7 +966,7 @@ namespace ChatFlow
             if (!vbar.Visible || items.Count == 0 || prefixSum.Length < items.Count + 1) return null;
             int idx = Math.Min(FindFirstIndexAt(vbar.Value), items.Count - 1);
             if (idx < 0) return null;
-            var turn = items[idx].Turn;
+            var turn = BlockTurnOf(items[idx]);
             if (turn == null) return null;
 
             int start = TurnBlockStart(idx);
@@ -924,7 +975,7 @@ namespace ChatFlow
 
         private void RestoreTurnAnchor((ChatTurn Turn, int Offset) anchor)
         {
-            int idx = items.FindIndex(i => ReferenceEquals(i.Turn, anchor.Turn));
+            int idx = items.FindIndex(i => ReferenceEquals(BlockTurnOf(i), anchor.Turn));
             if (idx < 0)
             {
                 Relayout();
@@ -938,20 +989,62 @@ namespace ChatFlow
             Relayout();
         }
 
-        /// <summary>同一轮的条目是连续的（用户行 / 正文各分片 / 卡片 / 链接），取整段的范围。</summary>
+        /// <summary>同一轮的条目是连续的（用户行 / 正文各分片 / 卡片 / 链接），取整段的范围。
+        /// 轮内宿主消息条目的 Turn 是替身，按它的 <see cref="ChatTurn.NoteOwner"/> 归到父轮。</summary>
         private int TurnBlockStart(int idx)
         {
-            var turn = items[idx].Turn;
-            while (idx > 0 && ReferenceEquals(items[idx - 1].Turn, turn)) idx--;
+            var turn = BlockTurnOf(items[idx]);
+            while (idx > 0 && ReferenceEquals(BlockTurnOf(items[idx - 1]), turn)) idx--;
             return idx;
         }
 
         private int TurnBlockEnd(int idx)
         {
-            var turn = items[idx].Turn;
-            while (idx + 1 < items.Count && ReferenceEquals(items[idx + 1].Turn, turn)) idx++;
+            var turn = BlockTurnOf(items[idx]);
+            while (idx + 1 < items.Count && ReferenceEquals(BlockTurnOf(items[idx + 1]), turn)) idx++;
             return idx;
         }
+
+        /// <summary>同一轮的条目属于哪一轮的块：轮内宿主消息替身归到父轮，其余就是它自己那一轮。</summary>
+        private static ChatTurn BlockTurnOf(ChatFlowItem item)
+        {
+            var turn = item?.Turn;
+            return turn != null && turn.IsNote && turn.NoteOwner != null ? turn.NoteOwner : turn;
+        }
+
+        /// <summary>流式期间把超长拆片的末片按最新文本重切（更新 TextOverride/ThinkingOverride）。
+        /// 返回 true = 拆片数变了（新文本跨过预算），需要整表重建；false = 片数没变，末片已就地更新。
+        /// 与 <see cref="AddAssistantPiece"/> 同一套拆片判据：思维链超长且展开先拆思维链，否则正文超长拆正文。</summary>
+        private bool RefreshContinuationTail(ChatTurn turn, ChatFlowItem last)
+        {
+            // 用无 override 的新建条目取最新展示文本（Text/ThinkingText getter 与 AddAssistantPiece 同一来源）
+            var probe = new ChatFlowItem(turn, ChatFlowItemKind.Assistant) { Phase = last.Phase };
+            string answer = probe.Text;
+            string thinking = probe.ThinkingText;
+            if (thinking != null && thinking.Length > MaxItemChars && probe.ThinkingExpanded)
+            {
+                var parts = SplitLongText(thinking);
+                int pieces = CountPieces(turn, last.Phase);
+                if (parts.Count != pieces) return true;   // 新文本跨过预算 → 整表重建重新切分
+                last.ThinkingOverride = parts[^1];
+                last.TextOverride = answer;               // 末片正文 = 最新答复（AddAssistantPiece 同语义）
+                return false;
+            }
+            if (answer.Length > MaxItemChars)
+            {
+                var parts = SplitLongText(answer);
+                int pieces = CountPieces(turn, last.Phase);
+                if (parts.Count != pieces) return true;
+                last.TextOverride = parts[^1];
+                return false;
+            }
+            // 不再超长（流式只增不减，正常不发生；兜底整表重建走 AddAssistantPiece 的完整判定）
+            return true;
+        }
+
+        /// <summary>某一轮某一分段当前实例化的助手分片数（首片 + 续片）。</summary>
+        private int CountPieces(ChatTurn turn, int phase)
+            => items.Count(i => ReferenceEquals(i.Turn, turn) && i.Kind == ChatFlowItemKind.Assistant && i.Phase == phase);
 
         #endregion 数据绑定
 
@@ -1914,12 +2007,18 @@ namespace ChatFlow
                 if (item == null) return;
             }
             // 超长思维链/正文拆片后，末片存的是拆分那一刻的快照：就地重绑只会把旧文本再画一遍，
-            // 界面停在拆片处、要折叠再展开才更新。重建一次让末片按新文本重新切分。
+            // 界面停在拆片处、要折叠再展开才更新。需要让末片按新文本重新切分。
+            // 片数没变时直接重切末片（只更新末片的 Text/ThinkingOverride，就地重绑），
+            // 片数变了（新文本跨过拆片预算）才整表重建——长思维链下每拍全量重建实测 165ms
+            // （ZzStreamingProbe），是流式卡顿的主源。
             if (item.IsContinuation)
             {
-                RebuildItems();
-                item = items.LastOrDefault(i => i.Turn == turn && i.Kind == ChatFlowItemKind.Assistant);
-                if (item == null) return;
+                if (RefreshContinuationTail(turn, item))
+                {
+                    RebuildItems();
+                    item = items.LastOrDefault(i => i.Turn == turn && i.Kind == ChatFlowItemKind.Assistant);
+                    if (item == null) return;
+                }
             }
 
             // 「工作中…」指示行与当前最后一轮的流式状态保持一致：流式期间常驻末尾，执行结束才整表重建把它删掉

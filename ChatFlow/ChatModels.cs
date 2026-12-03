@@ -28,6 +28,10 @@ namespace ChatFlow
     {
         public string Text { get; set; }
         public string Kind { get; set; }
+
+        /// <summary>到达时这一轮已经开始的模型请求数（0 = 开轮就插进来、还没发过请求；null = 不知道，
+        /// 例如旧记录与上下文压缩摘要）：界面据此把它插在对应那一步的分段之后，而不是堆在整轮答复末尾。</summary>
+        public int? Step { get; set; }
     }
 
     /// <summary>
@@ -99,6 +103,15 @@ namespace ChatFlow
         /// <summary>轮内宿主消息各自的展示条目（按正文缓存）：重建后点开的提示不又收回去，滚动锚点也还认得。</summary>
         [JsonIgnore]
         internal Dictionary<string, ChatTurn> NoteViews { get; } = new();
+
+        /// <summary>这条不是真正的对话轮，而是一条轮内宿主消息的展示替身（后台回调等）：
+        /// 不算轮次刻度、不进跳转菜单、不参与「一共几轮」。</summary>
+        [JsonIgnore]
+        internal bool IsNote { get; init; }
+
+        /// <summary>轮内宿主消息替身所属的那一轮（滚动块按它把替身看成父轮的一部分）。</summary>
+        [JsonIgnore]
+        internal ChatTurn NoteOwner { get; set; }
 
         /// <summary>被用户的「立即」消息顶替（不是停止）：收尾时不补「（已停止）」之类占位文案。</summary>
         [JsonIgnore]

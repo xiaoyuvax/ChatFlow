@@ -57,5 +57,63 @@ namespace ChatFlow.Tests
             Assert.Contains("摘要正文", items[note].ThinkingText);
             Assert.Equal(string.Empty, items[note].Text);   // 正文区留空，摘要只在折叠区里
         }
+
+        /// <summary>后台回调按「插入时已开始的模型请求数」插到那一步的分段之后，不堆在整轮答复末尾。</summary>
+        [StaFact]
+        public void TurnNotes_render_after_their_own_step()
+        {
+            var turn = new ChatTurn
+            {
+                User = new ChatMessage("user", "问"),
+                Assistant = new ChatMessage("assistant", "答")
+            };
+            turn.Phases.Add((1, 1, "第 1 步思考", ""));
+            turn.Phases.Add((2, 1, "第 2 步思考", ""));
+            turn.Phases.Add((3, 1, "第 3 步思考", "答"));
+            // 回调在第 2 步的请求已经发出、第 3 步还没开始时插入：应紧跟在第 2 步那一段之后
+            turn.Notes = [new ChatNote { Kind = "background", Text = "【后台回调】build 已结束", Step = 2 }];
+            var book = new ChatTurnBook();
+            book.AddTurn(turn);
+            using var flow = new ChatFlowControl();
+
+            flow.Bind(book);
+
+            var items = ((IList)typeof(ChatFlowControl)
+                .GetField("items", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(flow)!).Cast<ChatFlowItem>().ToList();
+            int second = items.FindIndex(i => ReferenceEquals(i.Turn, turn) && i.Phase == 1);
+            int third = items.FindIndex(i => ReferenceEquals(i.Turn, turn) && i.Phase == 2);
+            int note = items.FindIndex(i => i.Notice && !ReferenceEquals(i.Turn, turn));
+            Assert.True(second >= 0 && third >= 0 && note >= 0, "缺条目");
+            Assert.True(note > second, "回调没有落在第 2 步分段之后");
+            Assert.True(note < third, "回调被堆到了整轮末尾（应在第 3 步分段之前）");
+        }
+
+        /// <summary>上下文压缩摘要没有步锚点：仍排在整轮答复之后（摘要落在被压缩的内容下方）。</summary>
+        [StaFact]
+        public void Compaction_note_stays_after_the_answer()
+        {
+            var turn = new ChatTurn
+            {
+                User = new ChatMessage("user", "问"),
+                Assistant = new ChatMessage("assistant", "答")
+            };
+            turn.Phases.Add((1, 1, "第 1 步思考", "答"));
+            turn.Phases.Add((2, 1, "第 2 步思考", ""));
+            turn.Notes = [new ChatNote { Kind = "compact", Text = "1,000 → 200 tokens", Step = 1 }];
+            var book = new ChatTurnBook();
+            book.AddTurn(turn);
+            using var flow = new ChatFlowControl();
+
+            flow.Bind(book);
+
+            var items = ((IList)typeof(ChatFlowControl)
+                .GetField("items", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(flow)!).Cast<ChatFlowItem>().ToList();
+            int lastPhase = items.FindLastIndex(i => ReferenceEquals(i.Turn, turn) && i.Phase == 1);
+            int note = items.FindIndex(i => i.Notice && !ReferenceEquals(i.Turn, turn));
+            Assert.True(lastPhase >= 0 && note >= 0, "缺条目");
+            Assert.True(note > lastPhase, "压缩摘要应排在整轮答复之后");
+        }
     }
 }
