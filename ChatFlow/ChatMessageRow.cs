@@ -1192,6 +1192,14 @@ namespace ChatFlow
             int bodyW = Math.Max(Dip(20), Math.Min(contentW, _bodyWidth > 0 ? _bodyWidth : contentW));
             int bodyX = Math.Max(0, Math.Min(_bodyLeft, contentW - bodyW));
             int bodyH = bodyShown ? Math.Max(Dip(20), Height - y - Dip(RowVPad) / 2) : 0;
+            // 正文宽变了必须按新宽度重排再量：与思考区/代码块同一条判据，否则 FCTB 的 WordWrap
+            // 停在旧（更宽）行宽，行高按旧宽度少算，超出行高的文字被整段裁掉
+            if (txt.Width != bodyW)
+            {
+                txt.Width = bodyW;
+                _ = txt.Handle;
+                txt.NeedRecalc(true, true);
+            }
             txt.SetBounds(bodyX, y, bodyW, bodyH);
 #if NET8_0_OR_GREATER
             // markdown 模式下各块（散文 / 代码）按原文顺序纵向堆叠，各自高度=内容高度
