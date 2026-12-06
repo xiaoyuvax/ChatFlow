@@ -749,7 +749,11 @@ namespace ChatFlow
                 int line = FindRenderedTable(prose, anchor, cells, searchFrom);
                 if (line < 0) continue;
                 searchFrom = line + 1;
-                int charIndex = prose.GetFirstCharIndexFromLine(line);
+                // 不能用 GetFirstCharIndexFromLine：MarkdownTextBox 的 Lines 是逻辑行，而 RichTextBox 的
+                // GetFirstCharIndexFromLine 按视觉折行计数，表头前有折行时会拿到完全不同的字符位置
+                // （实测折行后返回 44，真实表头在 202），标签就贴到折行处而不是表头。按文本里的换行
+                // 直接数出逻辑行的起始字符位置，再交给 GetPositionFromCharIndex 取 Y。
+                int charIndex = LogicalLineStart(prose.Text, line);
                 if (charIndex < 0) continue;
                 int top = prose.GetPositionFromCharIndex(charIndex).Y;
                 int height = Math.Min(size, Math.Max(6, prose.Font.Height));
@@ -757,6 +761,24 @@ namespace ChatFlow
                     table.Text));
             }
             panel.SetTags(tags);
+        }
+
+        /// <summary>
+        /// 逻辑行起始字符位置：从文本里的换行符直接数，返回第 <paramref name="line"/> 行第一个字符的索引。
+        /// MarkdownTextBox 的 Lines 是逻辑行（\n 切分），而 RichTextBox.GetFirstCharIndexFromLine 按
+        /// 视觉折行计数，两者在正文折行时不一致（表格标签错位的根因）。行号越界返回 -1。
+        /// </summary>
+        private static int LogicalLineStart(string text, int line)
+        {
+            if (text == null || line < 0) return -1;
+            if (line == 0) return 0;
+            int seen = 0;
+            for (int i = 0; i < text.Length; i++)
+            {
+                if (text[i] != '\n') continue;
+                if (++seen == line) return i + 1;
+            }
+            return -1;
         }
 
         /// <summary>

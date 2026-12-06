@@ -221,6 +221,49 @@ namespace ChatFlow.Tests
             }
         }
 
+        /// <summary>回归：表头前有折行的长正文时，标签必须贴到真正的表头行。
+        /// 不能用 GetFirstCharIndexFromLine(prose.Lines 索引) 算期望值——MarkdownTextBox 的 Lines 是逻辑行，
+        /// 而 GetFirstCharIndexFromLine 按视觉折行计数，二者不一致正是这个 bug 的来源。</summary>
+        [StaFact]
+        public void ProseTags_HeaderAfterWrappedText_AlignsToRealHeader()
+        {
+            using var flow = new ChatFlowControl();
+            using var row = new ChatMessageRow(flow);
+            using var font = new Font("Microsoft YaHei UI", 9.75F);
+            using var host = new WF.Form { Size = new Size(1000, 800) };
+            host.Controls.Add(row);
+            host.Show();
+            try
+            {
+                row.Width = 620;   // 窄行，逼表头前的长正文折行
+                row.Height = 780;
+                string longPara = new string('汉', 200);
+                string text = longPara + "\n\n| 名称 | 值 |\n| --- | --- |\n| 甲 | 1 |\n";
+                var turn = new ChatTurn
+                {
+                    User = new ChatMessage("user", "hi"),
+                    Assistant = new ChatMessage("assistant", text),
+                };
+                row.Bind(new ChatFlowItem(turn, ChatFlowItemKind.Assistant), font, 620);
+                row.Remeasure();
+
+                var wrap = Assert.IsType<GutterTagPanel>(row.MarkdownWrap);
+                var tags = TagsOf(wrap);
+                Assert.Single(tags);
+
+                var prose = (CDS.Markdown.MarkdownTextBox)row.MarkdownBox;
+                // 真实表头 Y：按文本里的实际字符位置取，不经过 Lines/GetFirstCharIndexFromLine
+                int headerChar = prose.Text.IndexOf("名称", StringComparison.Ordinal);
+                Assert.True(headerChar >= 0);
+                int trueTop = prose.GetPositionFromCharIndex(headerChar).Y;
+                Assert.InRange(tags[0].Rect.Y, trueTop - 2, trueTop + prose.Font.Height);
+            }
+            finally
+            {
+                host.Hide();
+            }
+        }
+
         /// <summary>宽表（列超宽触发换行）+ 窄表：标签 Y 必须对准各自的表头行（回归：宽表错开）。</summary>
         [StaFact]
         public void ProseTags_WideTable_AlignsToWrappedHeader()
