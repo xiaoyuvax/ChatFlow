@@ -205,6 +205,67 @@ namespace ChatFlow.Tests
         }
 
         [StaFact]
+        public void JumpButton_RegionStaysInsideClient_NoSquareClip()
+        {
+            var flow = Host(out var host);
+            try
+            {
+                flow.Bind(Book(4));
+                Pump(200);
+                var type = typeof(ChatFlowControl).GetNestedType("JumpButton", BindingFlags.NonPublic);
+                Assert.NotNull(type);
+                var flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+                var ctor = type.GetConstructor(flags, binder: null, Type.EmptyTypes, modifiers: null)
+                    ?? type.GetConstructor(flags, binder: null, new[] { typeof(bool) }, modifiers: null);
+                Assert.NotNull(ctor);
+                var button = (Control)(ctor.GetParameters().Length == 0
+                    ? ctor.Invoke(null)
+                    : ctor.Invoke(new object[] { false }));
+                host.Controls.Add(button);
+                button.Show();
+
+                Assert.NotNull(button.Region);
+                var bounds = button.Region.GetBounds(button.CreateGraphics());
+                Assert.True(bounds.Right <= button.ClientSize.Width, "Region 右侧不得超出按钮客户区，否则被方框切掉");
+                Assert.True(bounds.Bottom <= button.ClientSize.Height, "Region 底部不得超出按钮客户区，否则被方框切掉");
+            }
+            finally
+            {
+                host.Hide();
+                host.Dispose();
+            }
+        }
+
+        [StaFact]
+        public void JumpMenu_HoverBackgroundDiffersFromChatBack_AndRegionHasShadowMargin()
+        {
+            var flow = Host(out var host);
+            try
+            {
+                flow.Bind(Book(12));
+                Pump(400);
+                flow.ScrollToTop();
+                Pump(120);
+                flow.BeginJumpMenuHover(fromTop: false);
+                Pump(120);
+                Assert.True(flow.JumpMenuVisible);
+
+                var menu = (Control)Field(flow, "jumpMenu");
+                Assert.True(menu.Region != null, "浮层应有容纳阴影与 AA 的圆角 Region");
+                var menuType = menu.GetType();
+                Color menuBack = menuType.GetProperty("BackdropColor", BindingFlags.Instance | BindingFlags.NonPublic) is PropertyInfo prop
+                    ? (Color)prop.GetValue(menu)
+                    : (Color)menuType.GetField("back", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(menu);
+                Assert.NotEqual(flow.BackColor, menuBack);
+            }
+            finally
+            {
+                host.Hide();
+                host.Dispose();
+            }
+        }
+
+        [StaFact]
         public void ShowTurnPicker_ListsAllUserTurnsNewestFirst_AndPicksOne()
         {
             var flow = Host(out var host);

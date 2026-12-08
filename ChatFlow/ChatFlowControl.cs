@@ -844,23 +844,29 @@ namespace ChatFlow
         {
             var notes = turn?.Notes;
             if (notes == null || notes.Count == 0) return [];
+            var phases = turn?.Phases ?? [];
+            // 至少有一个分段带真实步号才按步锚定：旧记录/纯推理轮全为 0，只能放整轮末尾。
+            // 按轮分段现在也携带锚点步号（StepSpan=0 仅表示界面不标步号），因此同样能命中这里。
+            bool hasAnchor = false;
+            for (int p = 0; p < phases.Count; p++)
+                if (phases[p].Step > 0) { hasAnchor = true; break; }
             var result = new int[notes.Count];
             for (int i = 0; i < notes.Count; i++)
             {
                 var note = notes[i];
-                // 上下文压缩摘要落在被压缩的内容下方；分段没有步号（旧记录 / 按轮分段）时只能放末尾
-                if (note == null || note.Step is not { } step || string.Equals(note.Kind, "compact", StringComparison.OrdinalIgnoreCase)
-                    || turn.Phases.Count == 0 || turn.Phases[0].Step <= 0)
+                // 上下文压缩摘要没有步锚点（落在被压缩的内容下方）；无步号或旧记录同样放末尾
+                if (note == null || note.Step is not { } step
+                    || string.Equals(note.Kind, "compact", StringComparison.OrdinalIgnoreCase)
+                    || !hasAnchor)
                 {
                     result[i] = -1;
                     continue;
                 }
                 int phaseIdx = -2;   // 第 0 步（还没发过请求）就插进来的：排在最前面
-                for (int p = 0; p < turn.Phases.Count; p++)
+                for (int p = 0; p < phases.Count; p++)
                 {
-                    int start = turn.Phases[p].Step;
-                    if (start <= 0) break;
-                    if (start > step) break;
+                    int start = phases[p].Step;
+                    if (start <= 0 || start > step) break;
                     phaseIdx = p;
                 }
                 result[i] = phaseIdx;
@@ -2381,27 +2387,29 @@ namespace ChatFlow
                 Cursor = Cursors.Hand;
                 TabStop = false;
                 BackColor = Color.Transparent;
-                Region = new Region(CirclePath(new Rectangle(Point.Empty, Size), 2));
+                ApplyRegion();
             }
 
             private int S(int value) => (int)Math.Round(value * DeviceDpi / 96f);
+
+            /// <summary>裁剪椭圆与绘制椭圆同心、直径一致；绘制内缩纹理由描边定义剪影，
+            /// Region 不额外外扩（外扩会露出方框角），描边内缩让 AA 渐变完整落在裁剪区里。</summary>
+            private void ApplyRegion() => Region = new Region(CirclePath(new Rectangle(0, 0, Width - 1, Height - 1)));
 
             protected override void OnHandleCreated(EventArgs e)
             {
                 base.OnHandleCreated(e);
                 Size = new Size(S(36), S(36));
-                Region = new Region(CirclePath(new Rectangle(Point.Empty, Size), 2));
+                ApplyRegion();
             }
 
             protected override void OnSizeChanged(EventArgs e)
             {
                 base.OnSizeChanged(e);
-                Region = new Region(CirclePath(new Rectangle(Point.Empty, Size), 2));
+                ApplyRegion();
             }
 
-            /// <summary>圆形路径：r 外扩 inflate 像素。Region 是 GDI 硬裁剪、无抗锯齿，
-            /// 按控件原尺寸裁会把 OnPaint 抗锯齿渐变出的边缘像素切掉留下锯齿阶梯；
-            /// 外扩一圈（AA 尾约 1.5px，取 2 保险）让渐变边完整落在裁剪区内。</summary>
+            /// <summary>圆形路径：按控件矩形内切圆取 r 外扩 inflate 像素（GDI 硬裁剪无抗锯齿）。</summary>
             private static System.Drawing.Drawing2D.GraphicsPath CirclePath(Rectangle r, int inflate = 0)
             {
                 var path = new System.Drawing.Drawing2D.GraphicsPath();
@@ -2427,11 +2435,13 @@ namespace ChatFlow
                 Color border = p?.Border ?? Color.Gray;
                 var g = e.Graphics;
                 g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                // 描边随 DPI 缩放并以内缩 stroke/2 的路径为中心线：描边恰好盖住轮廓边缘，
-                // 圆的剪影由描边定义（发丝线在高 DPI 下读不出圆形）；抗锯齿渐变完整落在 Region 内
+                // 描边以内缩 stroke 的路径为中心线，剪影与裁剪圆留出 1px 缓冲：
+                // Region 无抗锯齿，直接贴着描边裁会切掉边缘渐变像素产生阶梯；留一圈缓冲让 AA 尾完整保留。
                 float stroke = Math.Max(1f, S(1));
-                using (var br = new SolidBrush(fill)) g.FillEllipse(br, 0f, 0f, Width, Height);
-                using (var pen = new Pen(border, stroke)) g.DrawEllipse(pen, stroke / 2, stroke / 2, Width - stroke, Height - stroke);
+                float inset = Math.Max(1f, stroke);
+                using (var br = new SolidBrush(fill)) g.FillEllipse(br, inset, inset, Width - inset * 2, Height - inset * 2);
+                using (var pen = new Pen(border, stroke)) g.DrawEllipse(pen, inset + stroke / 2, inset + stroke / 2,
+                    Width - (inset + stroke / 2) * 2, Height - (inset + stroke / 2) * 2);
 
                 float cx = Width / 2f, cy = Height / 2f;
                 using (var pen = new Pen(p?.Fore ?? Color.DimGray, Math.Max(1f, S(2) * 0.8f)))
@@ -2695,9 +2705,10 @@ public sealed class ChatLinkClickedEventArgs : EventArgs
                 const string title = "思考与工具过程";
                 if (IsUser && Notice) return NoticeTitle(Turn.UserText);
                 if (IsUser) return title;
-                // 按步分段：每段标出它覆盖的步（一次模型请求一步）；合并过的段标范围。
-                // 只有步数看不出这一段在干什么，仍附上本段思维首行（与按轮/后续分段同一口径）。
-                if (Phase >= 0 && Phase < Turn.Phases.Count && Turn.Phases[Phase].Step > 0)
+                // 按步分段（StepSpan>0）：每段标出它覆盖的步（一次模型请求一步）；合并过的段标范围。
+                // 按轮分段现在也带锚点 Step，但 StepSpan=0，仍按旧行为不标步号，观感不变。
+                if (Phase >= 0 && Phase < Turn.Phases.Count && Turn.Phases[Phase].Step > 0
+                    && Turn.Phases[Phase].StepSpan > 0)
                 {
                     var segment = Turn.Phases[Phase];
                     int last = segment.Step + Math.Max(1, segment.StepSpan) - 1;

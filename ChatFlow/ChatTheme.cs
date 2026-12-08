@@ -15,6 +15,10 @@ namespace ChatFlow
         public Color Border { get; set; }
         public Color Control { get; set; }
         public Color MenuHover { get; set; }
+
+        /// <summary>浮层/轮次提示卡背景：与 ChatFlow 正文底色分开，Color.Empty = 按主题回退。</summary>
+        public Color MenuBack { get; set; }
+
         public Color InputBack { get; set; }
         public Color InputFore { get; set; }
         public Color ChatFore { get; set; }

@@ -248,17 +248,49 @@ namespace ChatFlow
                 }
             }
 
-            private int Dip(int value) => (int)Math.Round(value * DeviceDpi / 96f);
+            /// <summary>外圈用于容纳阴影与抗锯齿缓冲；圆角裁剪比可见圆角大一圈，
+            /// 这样 Region 的硬边不会切到 AA 像素，四角也不会露出父窗口的方角。</summary>
+            private int ShadowMargin => Math.Max(2, Dip(3));
+
+            protected override void OnSizeChanged(EventArgs e)
+            {
+                base.OnSizeChanged(e);
+                if (Width > 0 && Height > 0)
+                    Region = new Region(RoundRectPath(new Rectangle(0, 0, Width - 1, Height - 1), Math.Max(2, Dip(8)) + ShadowMargin));
+            }
 
             internal int RowHeight => font.Height + Dip(10);
 
+            /// <summary>浮层可见内容到控件边的留白（阴影带），布局与命中计算都要扣掉。</summary>
+            private int Inset => ShadowMargin;
+
+            /// <summary>浮层底色： themes 给了独立 MenuBack 就用，否则在正文底色上提一档。</summary>
+            private Color BackdropColor
+            {
+                get
+                {
+                    var palette = ChatTheme.Current;
+                    if (palette != null && !palette.MenuBack.IsEmpty) return palette.MenuBack;
+                    var parent = Parent?.BackColor ?? Color.White;
+                    return Brighten(parent, palette == null ? 0.08 : 0.10);
+                }
+            }
+
+            private static Color Brighten(Color color, double amount)
+            {
+                static int Lift(int c, double a) => (int)Math.Round(c + (255 - c) * a);
+                return Color.FromArgb(Lift(color.R, amount), Lift(color.G, amount), Lift(color.B, amount));
+            }
+
+            private int Dip(int value) => (int)Math.Round(value * DeviceDpi / 96f);
+
             /// <summary>按实际高度能画几行（宿主可能把高度压下来）。</summary>
-            private int VisibleRows => Height <= Dip(8)
+            private int VisibleRows => Height <= Dip(8) + Inset * 2
                 ? Math.Max(1, Math.Min(items.Count, JumpMenuMaxRows))
-                : Math.Max(1, Math.Min(Math.Min(items.Count, JumpMenuMaxRows), (Height - Dip(8)) / RowHeight));
+                : Math.Max(1, Math.Min(Math.Min(items.Count, JumpMenuMaxRows), (Height - Dip(8) - Inset * 2) / RowHeight));
 
             /// <summary>按行数算出的高度。</summary>
-            internal int PreferredHeight => Math.Max(1, Math.Min(items.Count, JumpMenuMaxRows)) * RowHeight + Dip(8);
+            internal int PreferredHeight => Math.Max(1, Math.Min(items.Count, JumpMenuMaxRows)) * RowHeight + Dip(8) + Inset * 2;
 
             /// <summary>按最长一条标题算出的宽度（调用方再按可用宽度钳制）。</summary>
             internal int PreferredWidth
@@ -270,7 +302,7 @@ namespace ChatFlow
                         widest = Math.Max(widest, TextRenderer.MeasureText(item.Text, font,
                             new Size(int.MaxValue, int.MaxValue),
                             TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width);
-                    return Math.Max(Dip(160), widest + Dip(28));
+                    return Math.Max(Dip(160), widest + Dip(28)) + Inset * 2;
                 }
             }
 
@@ -286,7 +318,7 @@ namespace ChatFlow
 
             internal void Open(List<(ChatTurn Turn, string Text)> entries)
             {
-                if (Parent != null) BackColor = Parent.BackColor;   // 圆角外露出的边角与聊天区同色
+                if (Parent != null) BackColor = Parent.BackColor;   // 阴影裁剪外的边角退回聊天区底色
                 items.Clear();
                 items.AddRange(entries);
                 hoverIndex = -1;
@@ -311,8 +343,9 @@ namespace ChatFlow
 
             private int IndexAt(int y)
             {
+                int inset = Inset;
                 if (items.Count == 0) return -1;
-                int index = scrollOffset + (y - Dip(4)) / RowHeight;
+                int index = scrollOffset + (y - inset - Dip(4)) / RowHeight;
                 return index < 0 || index >= items.Count ? -1 : index;
             }
 
@@ -364,22 +397,35 @@ namespace ChatFlow
             {
                 var g = e.Graphics;
                 var palette = ChatTheme.Current;
-                Color back = palette?.Control ?? Color.White;
+                Color back = BackdropColor;
                 Color fore = palette?.Fore ?? Color.FromArgb(0x1F, 0x1F, 0x1F);
                 Color hover = palette?.MenuHover ?? Color.FromArgb(0xF0, 0xF2, 0xF5);
                 Color border = palette?.Border ?? Color.FromArgb(0xE8, 0xE8, 0xE8);
                 Color dim = palette?.ForeDim ?? Color.Gray;
 
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                var rect = new Rectangle(0, 0, Math.Max(2, Width - 1), Math.Max(2, Height - 1));
-                using (var path = RoundRectPath(rect, Math.Max(2, Dip(8))))
+                int inset = Inset;
+                var rect = new Rectangle(inset, inset, Math.Max(2, Width - inset * 2 - 1), Math.Max(2, Height - inset * 2 - 1));
+                // 紧邻的淡阴影（spread/distance 各约 1-2 DIP）：多层同心圆角从远到近逐层加深，
+                // 形成不依赖外部模糊特效的柔和边缘；AA 保留、偏移很短，不会显得浮窗飘远。
+                int radius = Math.Max(2, Dip(8));
+                int layers = Math.Max(2, Dip(3));
+                for (int i = layers; i >= 1; i--)
+                {
+                    int alpha = (int)Math.Round((palette == null ? 28 : 45) * (double)i / layers);
+                    using var shadowPath = RoundRectPath(
+                        new Rectangle(rect.X + 1, rect.Y + 1 + i, rect.Width - i + 1, rect.Height - i + 1), radius);
+                    using var shadowBrush = new SolidBrush(Color.FromArgb(alpha, 0, 0, 0));
+                    g.FillPath(shadowBrush, shadowPath);
+                }
+                using (var path = RoundRectPath(rect, radius))
                 {
                     using (var brush = new SolidBrush(back)) g.FillPath(brush, path);
-                    using (var pen = new Pen(border)) g.DrawPath(pen, path);
+                    using (var pen = new Pen(border, Math.Max(1f, Dip(1) * 1.5f))) g.DrawPath(pen, path);
                 }
                 g.SmoothingMode = SmoothingMode.Default;
 
-                int pad = Dip(4);
+                int pad = inset + Dip(4);
                 int rowH = RowHeight;
                 int rows = VisibleRows;
                 bool scrollable = items.Count > rows;

@@ -115,5 +115,40 @@ namespace ChatFlow.Tests
             Assert.True(lastPhase >= 0 && note >= 0, "缺条目");
             Assert.True(note > lastPhase, "压缩摘要应排在整轮答复之后");
         }
+
+        /// <summary>按轮显示（StepSpan=0）的分段也带锚点 Step：宿主消息按步落到对应段后，且折叠头不标「第 N 步」。</summary>
+        [StaFact]
+        public void RoundPhasesWithStepAnchor_place_note_after_its_step_without_step_label()
+        {
+            var turn = new ChatTurn
+            {
+                User = new ChatMessage("user", "问"),
+                Assistant = new ChatMessage("assistant", "答")
+            };
+            // 按轮切三段，各带锚点步号但 StepSpan=0
+            turn.Phases.Add((1, 0, "思考一", "段一"));
+            turn.Phases.Add((2, 0, "思考二", "段二"));
+            turn.Phases.Add((3, 0, "思考三", "段三"));
+            // 回调在第 2 步之后插入
+            turn.Notes = [new ChatNote { Kind = "background", Text = "【后台回调】build 已结束", Step = 2 }];
+            var book = new ChatTurnBook();
+            book.AddTurn(turn);
+            using var flow = new ChatFlowControl();
+
+            flow.Bind(book);
+
+            var items = ((IList)typeof(ChatFlowControl)
+                .GetField("items", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(flow)!).Cast<ChatFlowItem>().ToList();
+            int second = items.FindIndex(i => ReferenceEquals(i.Turn, turn) && i.Kind == ChatFlowItemKind.Assistant && i.Phase == 1);
+            int third = items.FindIndex(i => ReferenceEquals(i.Turn, turn) && i.Kind == ChatFlowItemKind.Assistant && i.Phase == 2);
+            int note = items.FindIndex(i => i.Notice && !ReferenceEquals(i.Turn, turn));
+            Assert.True(second >= 0 && third >= 0 && note >= 0, "缺条目");
+            Assert.True(note > second && note < third, "按轮分段下回调应落在第 2 段之后、第 3 段之前");
+
+            // 按轮观感不变：折叠头不出现「第 N 步」
+            var header = items[second].ThinkingHeaderText;
+            Assert.DoesNotContain("第 2 步", header);
+        }
     }
 }
