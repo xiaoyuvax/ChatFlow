@@ -1866,6 +1866,18 @@ namespace ChatFlow
         public string GetRowSelectedText(ChatFlowItem item)
             => realized.TryGetValue(item, out var row) ? row.GetSelectedText() : string.Empty;
 
+        /// <summary>
+        /// 把某一轮某一步的命中关键字刷成高亮样式（全文搜索跳转用）。行还没实例化时什么都不做：
+        /// 命中只在用户点进来的这一次看，滚动落地后调一次即可，不常驻、不参与重排。
+        /// </summary>
+        public void Highlight(ChatFlowItem item, string query)
+        {
+            if (item == null || string.IsNullOrWhiteSpace(query)) return;
+            string q = query.Trim();
+            if (!realized.TryGetValue(item, out var row)) return;
+            row.HighlightQuery(q);
+        }
+
         /// <summary>当前允许的最大滚动位置（内容底对齐视口底）。</summary>
         private int MaxScrollValue => Math.Max(0, totalHeight - Math.Max(1, ClientSize.Height));
 
@@ -1971,6 +1983,54 @@ namespace ChatFlow
             SetScrollValueInternal(Math.Min(prefixSum[idx], MaxScrollValue));
             Relayout();
             UpdateJumpToEndButton();
+        }
+
+        /// <summary>
+        /// 跳到某一轮某一步的命中位置并高亮关键字（全文搜索结果点进会话时用）：
+        /// 目标分段若折叠就展开，滚到该分段顶部，并在正文/思考区里把关键字刷成强调样式。
+        /// <paramref name="step"/> 0 = 用户消息或回复（不成步）；<paramref name="query"/> 空 = 只定位不高亮。
+        /// 返回是否真的定位到了（会话里没有这一轮/没有命中时 false，调用方保留原位置）。
+        /// </summary>
+        public bool JumpToHit(int turnIndex, int step, string query)
+        {
+            if (DataSource == null || turnIndex < 0 || turnIndex >= DataSource.Turns.Count) return false;
+            var turn = DataSource.Turns[turnIndex];
+            if (turn == null) return false;
+
+            // 有分段就按步找对应那一段（步号落在 [Step, Step+Span) 里）；没有分段/步号为 0 用整轮
+            int phase = -1;
+            if (turn.Phases.Count > 0 && step > 0)
+            {
+                for (int p = 0; p < turn.Phases.Count; p++)
+                {
+                    var (start, span, _, _) = turn.Phases[p];
+                    if (start <= 0) continue;
+                    if (step >= start && (span <= 0 || step < start + span)) { phase = p; break; }
+                }
+            }
+
+            var target = items.FirstOrDefault(i => ReferenceEquals(i.Turn, turn)
+                                                    && i.Kind == ChatFlowItemKind.Assistant
+                                                    && i.Phase == phase)
+                         ?? items.FirstOrDefault(i => ReferenceEquals(i.Turn, turn));
+            if (target == null) return false;
+
+            // 折叠着的分段先展开：否则滚到的是一个藏起来的位置，用户看不到命中
+            if (target.Kind == ChatFlowItemKind.Assistant && target.ThinkingText != null && !target.ThinkingExpanded)
+                target.ToggleThinking();
+
+            int idx = items.IndexOf(target);
+            if (idx < 0) return false;
+            autoScrollToEnd = false;
+            if (vbar.Visible) SetScrollValueInternal(Math.Min(prefixSum[idx], MaxScrollValue));
+            Relayout();
+            if (vbar.Visible) SetScrollValueInternal(Math.Min(prefixSum[idx], MaxScrollValue));
+            UpdateJumpToEndButton();
+            UpdateJumpToTopButton();
+
+            // 滚动落地后行才实例化：把高亮排到布局之后
+            Highlight(target, query);
+            return true;
         }
 
         /// <summary>流式更新节流：高频调用合并为最多每 250ms 一次全量重建（RebuildItems 路径
@@ -2735,6 +2795,11 @@ public sealed class ChatLinkClickedEventArgs : EventArgs
         {
             string label = NoticeLabel;
             if (FirstLine(text) is not { } line) return label;
+            // 安全回顾：统计清单很长（宿主原文），标题只留标签；结论行很短（「未发现可疑问题」/「2 条：…」），
+            // 折在标题上一眼就能看完，详情在问题账本「安全审查」栏。
+            if (string.Equals(Turn?.NoticeKind, "security", StringComparison.OrdinalIgnoreCase)
+                && line.Length > 40)
+                return label;
             return label.Length == 0 ? line : label + " · " + line;
         }
 
@@ -2745,6 +2810,8 @@ public sealed class ChatLinkClickedEventArgs : EventArgs
             "puppet" => "Puppet 动作",
             // 壳自己塞进来的开场指令（如「让Agent辅助我配置」）：不是用户敲的
             "host" => "宿主提示",
+            // 安全回顾：那一轮模型不产出正文，结论（有无可疑问题、几条）就折在这行标题上
+            "security" => "安全回顾",
             // 上下文压缩（手动 /compact 与自动压缩）：摘要折在标题下
             "compact" => "上下文压缩",
             // 轮内回调的正文首行自带【后台回调】标签，标题直接用首行

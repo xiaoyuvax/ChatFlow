@@ -17,7 +17,8 @@ namespace ChatFlow
     {
         // ============ 样式（按当前主题重建；FCTB 渲染期只读。Style 为抽象类，实际用 TextStyle） ============
         private static Style CodeBlockStyle, PathStyle, ToolCallStyle, ToolOkStyle, ToolFailStyle, ToolOutputStyle,
-            AttachmentStyle, ReasoningMarkStyle, PromptBlockStyle, ResMarkStyle, FailureStyle, NoticeStyle;
+            AttachmentStyle, ReasoningMarkStyle, PromptBlockStyle, ResMarkStyle, FailureStyle, NoticeStyle,
+            HighlightStyle;
 
         private static int _paletteStamp = int.MinValue;
 
@@ -64,7 +65,20 @@ namespace ChatFlow
             FailureStyle = new TextStyle(new SolidBrush(FailureFore), null, FontStyle.Bold);
             // 宿主声明（预算/上限、空正文/拦截、停止/中断、压缩进度）的首句：强调色加粗
             NoticeStyle = new TextStyle(new SolidBrush(NoticeFore), null, FontStyle.Bold);
+            // 全文搜索跳转后的命中关键字：强调色淡底 + 加粗（与列表子行同一套观感）
+            HighlightBack = Color.FromArgb(
+                (int)Math.Round(255 - (255 - HighlightFore.R) * 0.30),
+                (int)Math.Round(255 - (255 - HighlightFore.G) * 0.30),
+                (int)Math.Round(255 - (255 - HighlightFore.B) * 0.30));
+            HighlightStyle = new TextStyle(new SolidBrush(HighlightFore), new SolidBrush(HighlightBack), FontStyle.Bold);
         }
+
+        /// <summary>命中关键字的字色：不跟主题还乱，沿用强调色。</summary>
+        private static Color HighlightFore
+            => ChatTheme.Current != null ? ChatTheme.Current.Accent : Color.FromArgb(0x00, 0x66, 0xCC);
+
+        /// <summary>命中关键字的底色（强调色淡底）：浅色在白底上看得清，深色也不刺眼。</summary>
+        internal static Color HighlightBack { get; private set; } = Color.Empty;
 
         /// <summary>宿主声明类正文（失败原因、护栏收尾、预算/上限、空正文/拦截、停止/中断、压缩进度）
         /// 的统一强调字色，与模型正文区分；改色只改这里（暂用原「执行失败：」后半段的字色）。</summary>
@@ -132,7 +146,7 @@ namespace ChatFlow
         [
             CodeBlockStyle, PathStyle,
             ToolCallStyle, ToolOkStyle, ToolFailStyle, ToolOutputStyle, AttachmentStyle, ReasoningMarkStyle,
-            PromptBlockStyle, ResMarkStyle, FailureStyle, NoticeStyle
+            PromptBlockStyle, ResMarkStyle, FailureStyle, NoticeStyle, HighlightStyle
         ];
 
         // ============ 正则（^ 锚点配 Multiline：逐行生效） ============
@@ -276,6 +290,74 @@ namespace ChatFlow
                 var to = Map(span.Start + span.Length);
                 if (to.iLine < from.iLine || (to.iLine == from.iLine && to.iChar <= from.iChar)) continue;
                 box.GetRange(from, to).SetStyle(style);
+            }
+        }
+
+        /// <summary>
+        /// 把 box 里的关键字刷成命中样式（FCTB 路径）：按绝对字符偏移映射成区间再 SetStyle。
+        /// 只刷、不选：不抢焦点，也不改用户选区。
+        /// </summary>
+        internal static void HighlightSpans(RowTextBox box, string query)
+        {
+            if (box == null || box.IsDisposed || string.IsNullOrEmpty(query)) return;
+            EnsureStyles();
+            try
+            {
+                int lines = box.LinesCount;
+                if (lines == 0) return;
+                string text = box.Text;
+                int index = 0;
+                while ((index = text.IndexOf(query, index, StringComparison.OrdinalIgnoreCase)) >= 0)
+                {
+                    // 每次命中都从头映射：Map 的游标是单调推进的局部状态，跨命中复用会算错行号
+                    var from = PlaceOf(box, lines, index);
+                    var to = PlaceOf(box, lines, index + query.Length);
+                    if (to.iLine > from.iLine || (to.iLine == from.iLine && to.iChar > from.iChar))
+                        box.GetRange(from, to).SetStyle(HighlightStyle);
+                    index += query.Length;
+                }
+            }
+            catch
+            {
+                // 命中高亮失败不影响内容显示
+            }
+        }
+
+        /// <summary>绝对字符偏移 → FCTB 的 Place（逐个命中单独算，别跨命中共享游标）。</summary>
+        private static Place PlaceOf(RowTextBox box, int lines, int offset)
+        {
+            int line = 0, lineStart = 0;
+            while (line < lines - 1 && offset > lineStart + box[line].Count)
+            {
+                lineStart += box[line].Count + 1;
+                line++;
+            }
+            return new Place(Math.Clamp(offset - lineStart, 0, box[line].Count), line);
+        }
+
+        /// <summary>把 RichTextBox（markdown 正文块）里的关键字铺底色：逐次选区间上样式，最后还原原选区。</summary>
+        internal static void HighlightRich(RichTextBox box, string query)
+        {
+            if (box == null || box.IsDisposed || string.IsNullOrEmpty(query)) return;
+            EnsureStyles();
+            try
+            {
+                int start = box.SelectionStart, length = box.SelectionLength;
+                string text = box.Text;
+                int index = 0;
+                while ((index = text.IndexOf(query, index, StringComparison.OrdinalIgnoreCase)) >= 0)
+                {
+                    box.Select(index, query.Length);
+                    box.SelectionColor = HighlightFore;
+                    box.SelectionBackColor = HighlightBack;
+                    box.SelectionFont = new Font(box.Font, FontStyle.Bold);
+                    index += query.Length;
+                }
+                box.Select(start, length);
+            }
+            catch
+            {
+                // 同上：样式失败不影响内容
             }
         }
 

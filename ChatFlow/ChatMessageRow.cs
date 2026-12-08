@@ -1062,6 +1062,29 @@ namespace ChatFlow
             return txt.SelectedText;
         }
 
+        /// <summary>
+        /// 把正文里的关键字刷成命中样式（全文搜索跳转后用一次，不常驻）：正文走 FCTB 时按区间 SetStyle，
+        /// markdown 渲染时给 RichTextBox 选区上底色再还原选区。文本一改（流式重建/重绑）样式自然消失，
+        /// 正好符合「点进来这一次看到高亮」。
+        /// </summary>
+        public void HighlightQuery(string query)
+        {
+            if (string.IsNullOrEmpty(query)) return;
+            foreach (var text in new[] { txt, txtThinking })
+            {
+                if (text == null || text.IsDisposed || text.TextLength == 0) continue;
+                ChatTextStyler.HighlightSpans(text, query);
+            }
+#if NET8_0_OR_GREATER
+            if (!markdownMode) return;
+            foreach (var block in _blocks)
+            {
+                if (block.IsCode || block.Prose == null || block.Prose.IsDisposed) continue;
+                ChatTextStyler.HighlightRich(block.Prose, query);
+            }
+#endif
+        }
+
         /// <summary>用户正在这一行里选字：重绑会清掉选区，滚动降级/恢复时得跳过它。</summary>
         internal bool HasTextSelection => !markdownMode && txt.SelectionLength > 0;
 
