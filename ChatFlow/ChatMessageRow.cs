@@ -102,6 +102,9 @@ namespace ChatFlow
         /// <summary>点击 markdown 表格首行左侧 gutter 的「表格」标签后触发；宿主据此生成 LoopApp 展示该表格。</summary>
         public event Action<ChatFlowItem, string> TableAppClicked;
 
+        /// <summary>点击工具行左侧 gutter 图标后触发；宿主在浮动框里展示该行完整内容（屏幕坐标用于定位）。</summary>
+        public event Action<ChatFlowItem, string, Point> ToolRowClicked;
+
         /// <summary>行内子控件取到焦点（用户点进正文/思考区/代码块）：行本身不取焦点，只能冒泡给容器。</summary>
         internal event EventHandler ChildFocused;
 
@@ -230,6 +233,9 @@ namespace ChatFlow
             txt.TableTagClicked += table => TableAppClicked?.Invoke(Item, table ?? Item?.Text);
             txt.TableTagHovered += p => tableTip.Show(TableTagTip, txt, txt.PointToClient(p), 3000);
             txt.TableTagLeft += () => tableTip.Hide(txt);
+            txt.ToolTagHovered += p => tableTip.Show(ToolTagIcon.Tip, txt, txt.PointToClient(p), 3000);
+            txt.ToolTagLeft += () => tableTip.Hide(txt);
+            txt.ToolTagClicked += (line, at) => ToolRowClicked?.Invoke(Item, line, at);
 
             lblThinking = new Label
             {
@@ -264,6 +270,9 @@ namespace ChatFlow
             txtThinking.MouseWheelForwarded += (delta, ctrl) => owner.ForwardWheel(delta, ctrl);
             txtThinking.FoldingToggled += () => owner.RequestRelayout(this);
             txtThinking.LinkClicked += (kind, target) => LinkClicked?.Invoke(Item, kind, target);
+            txtThinking.ToolTagHovered += p => tableTip.Show(ToolTagIcon.Tip, txtThinking, txtThinking.PointToClient(p), 3000);
+            txtThinking.ToolTagLeft += () => tableTip.Hide(txtThinking);
+            txtThinking.ToolTagClicked += (line, at) => ToolRowClicked?.Invoke(Item, line, at);
 
             txt.ContextMenuRequested += p => owner.ShowChatMenu(Item, p);
             txtThinking.ContextMenuRequested += p => owner.ShowChatMenu(Item, p);
@@ -425,6 +434,15 @@ namespace ChatFlow
                     _bodyRendered = body;
                 }
                 if (tablesChanged) txt.SetTableTags(_tables.Select(t => (t.StartLine, t.Text)).ToList());
+                // 工具行 gutter 图标：按当前显示文本逐行识别（流式也在变，每次 bodyChanged 都重算）。
+                if (bodyChanged)
+                {
+                    var toolLines = new List<int>();
+                    string[] renderedLines = body.Replace("\r\n", "\n").Split('\n');
+                    for (int i = 0; i < renderedLines.Length; i++)
+                        if (ChatTextStyler.IsToolLineText(renderedLines[i])) toolLines.Add(i);
+                    txt.SetToolTagLines(toolLines);
+                }
             }
             _bodyText = body;
             _bodyStyleKey = bodyStyleKey;
@@ -489,8 +507,14 @@ namespace ChatFlow
                 txtThinking.ContextMenuStrip = owner.ContextMenuStrip;
                 _thinkingRerenderedAt = Environment.TickCount64;
                 _thinkingRenderedLength = thinkingText.Length;
+                var thinkingToolLines = new List<int>();
+                string[] thinkingLines = thinkingText.Replace("\r\n", "\n").Split('\n');
+                for (int i = 0; i < thinkingLines.Length; i++)
+                    if (ChatTextStyler.IsToolLineText(thinkingLines[i])) thinkingToolLines.Add(i);
+                txtThinking.SetToolTagLines(thinkingToolLines);
             }
             if (thinkingBoxShown) _thinkingKey = thinkingKey;
+            else if (txtThinking.HasToolTags) txtThinking.SetToolTagLines(null);
             txtThinking.Visible = thinkingBoxShown;
             _binding = false;
 
@@ -1359,6 +1383,29 @@ namespace ChatFlow
         }
     }
 
+    /// <summary>工具行标签的图标：gutter 里的小扳手，点击后在浮层里看完整工具行。</summary>
+    internal static class ToolTagIcon
+    {
+        internal const string Tip = "点击查看完整工具行";
+
+        internal static void Draw(Graphics g, Rectangle r)
+        {
+            if (r.Width < 6 || r.Height < 6) return;
+            bool dark = ChatTheme.Current != null && ChatTheme.Current.Back.GetBrightness() < 0.5f;
+            var fill = dark ? Color.FromArgb(0x86, 0xC0, 0x8A) : Color.FromArgb(0x3F, 0x7D, 0x51);
+            var ink = ChatTheme.Current?.Back ?? (dark ? Color.FromArgb(0x1E, 0x24, 0x2C) : Color.White);
+            var old = g.SmoothingMode;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using (var brush = new SolidBrush(fill)) g.FillRectangle(brush, r);
+            int cx = r.X + r.Width / 2, cy = r.Y + r.Height / 2;
+            int rad = Math.Max(2, Math.Min(r.Width, r.Height) / 4);
+            using var pen = new Pen(ink, Math.Max(1f, r.Height / 9f));
+            g.DrawEllipse(pen, cx - rad, cy - rad, rad * 2, rad * 2);
+            g.DrawLine(pen, cx + rad - 1, cy + rad - 1, r.Right - 1, r.Bottom - 1);
+            g.SmoothingMode = old;
+        }
+    }
+
     /// <summary>
     /// 左侧边条（gutter）里的表格标签面板：markdown 散文块左侧那条 16 DIP 的竖线壳。
     /// 表格标签只画在这里（不在文本区浮动），提示也只在标签矩形上出现。
@@ -1478,6 +1525,53 @@ namespace ChatFlow
         /// <summary>单张表的旧入口。</summary>
         public void SetTableTag(int iLine, string table = null) => SetTableTags(iLine < 0 ? null : [(iLine, table)]);
 
+        /// <summary>挂了工具行图标的行号：gutter 里画小图标，点击后在宿主浮层里看完整工具行。</summary>
+        private HashSet<int> toolTagLines = [];
+
+        /// <summary>当前是否挂着工具行图标（行隐藏/复用时清掉用）。</summary>
+        internal bool HasToolTags => toolTagLines.Count > 0;
+
+        /// <summary>把工具行图标挂到这些行上（空 = 全部清掉）。</summary>
+        internal void SetToolTagLines(IReadOnlyList<int> lines)
+        {
+            var next = lines == null ? [] : lines.Where(l => l >= 0).ToHashSet();
+            if (toolTagLines.SetEquals(next)) return;
+            toolTagLines = next;
+            Invalidate();
+        }
+
+        /// <summary>工具行图标在 gutter 里的矩形（客户区坐标）；该行没有图标返回空矩形。
+        /// 放在竖线左侧、与表格标签同一块区域，避开 FCTB 折叠标记所在的竖线上。</summary>
+        internal Rectangle ToolTagBounds(int iLine)
+        {
+            if (!toolTagLines.Contains(iLine) || iLine >= LinesCount) return Rectangle.Empty;
+            int area = ChatMessageRow.TableTagArea(LeftIndent);
+            int size = Math.Min(ChatMessageRow.DipStatic(ChatMessageRow.TableTagSize, DeviceDpi), Math.Min(area, CharHeight));
+            if (size < 6) return Rectangle.Empty;
+            int y = PlaceToPoint(new FastColoredTextBoxNS.Types.Place(0, iLine)).Y + Math.Max(0, (CharHeight - size) / 2);
+            return new Rectangle(Math.Max(1, (area - size) / 2), y, size, size);
+        }
+
+        /// <summary>命中的工具行图标行号；没命中返回 -1（只认图标矩形，不认整条 gutter）。</summary>
+        internal int ToolTagAt(Point p)
+        {
+            foreach (int line in toolTagLines)
+                if (ToolTagBounds(line) is { IsEmpty: false } r && r.Contains(p)) return line;
+            return -1;
+        }
+
+        /// <summary>命中图标所在行的完整原文（含截断前的摘要）；没命中返回 null。</summary>
+        private string ToolTagTextAt(Point p)
+        {
+            int line = ToolTagAt(p);
+            if (line < 0 || line >= LinesCount) return null;
+            string text = this[line].Text;
+            return string.IsNullOrEmpty(text) ? null : text;
+        }
+
+        /// <summary>点击 gutter 里的工具行图标后触发；参数是该行的完整工具行文本与点击的屏幕坐标。</summary>
+        public event Action<string, Point> ToolTagClicked;
+
         /// <summary>兼容旧只读属性：第一个标签所在行，没有则 -1。</summary>
         public int TableTagLine => tableTags.Length > 0 ? tableTags[0].Line : -1;
 
@@ -1508,6 +1602,12 @@ namespace ChatFlow
 
         /// <summary>鼠标离开表格标签时触发（宿主收起提示）。</summary>
         public event Action TableTagLeft;
+
+        /// <summary>鼠标悬停在工具行图标上时触发（参数：屏幕坐标）。</summary>
+        public event Action<Point> ToolTagHovered;
+
+        /// <summary>鼠标离开工具行图标时触发。</summary>
+        public event Action ToolTagLeft;
 
         /// <summary>true：滚轮滚动本控件自身（内容封顶时用）；false：转发给聊天容器。</summary>
         public bool ScrollSelf { get; set; }
@@ -1540,6 +1640,12 @@ namespace ChatFlow
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e); // FCTB 在这里处理折叠标记的展开/收起与链接点击
+            if (e.Button == MouseButtons.Left && ToolTagAt(e.Location) is var toolLine && toolLine >= 0)
+            {
+                string text = this[toolLine].Text;
+                if (!string.IsNullOrEmpty(text)) ToolTagClicked?.Invoke(text, PointToScreen(e.Location));
+                return;
+            }
             if (e.Button == MouseButtons.Left && TableTagAt(e.Location) is { } table)
             {
                 TableTagClicked?.Invoke(table);
@@ -1552,33 +1658,41 @@ namespace ChatFlow
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
-            // 提示只挂在标签矩形上：gutter 其余位置与正文都不出提示（旧版把 tooltip 挂在整个控件上，
-            // 鼠标落在任何普通文字上都会弹出「用 LoopApp 渲染表格」的浮层）
-            bool onTag = TableTagAt(e.Location) != null;
-            if (onTag == tagHover) return;
-            tagHover = onTag;
-            Cursor = onTag ? Cursors.Hand : Cursors.IBeam;
-            if (onTag) TableTagHovered?.Invoke(PointToScreen(e.Location));
-            else TableTagLeft?.Invoke();
+            // 提示只挂在标签矩形上：gutter 其余位置与正文都不出提示
+            bool onTool = ToolTagAt(e.Location) >= 0;
+            bool onTable = !onTool && TableTagAt(e.Location) != null;
+            if (onTool == toolHover && onTable == tagHover) return;
+            if (tagHover && !onTable) TableTagLeft?.Invoke();
+            if (toolHover && !onTool) ToolTagLeft?.Invoke();
+            tagHover = onTable;
+            toolHover = onTool;
+            Cursor = onTable || onTool ? Cursors.Hand : Cursors.IBeam;
+            if (onTable) TableTagHovered?.Invoke(PointToScreen(e.Location));
+            else if (onTool) ToolTagHovered?.Invoke(PointToScreen(e.Location));
         }
 
         protected override void OnMouseLeave(EventArgs e)
         {
             base.OnMouseLeave(e);
-            if (!tagHover) return;
-            tagHover = false;
-            TableTagLeft?.Invoke();
+            if (tagHover) { tagHover = false; TableTagLeft?.Invoke(); }
+            if (toolHover) { toolHover = false; ToolTagLeft?.Invoke(); }
         }
 
         private bool tagHover;
+        private bool toolHover;
 
         protected override void OnPaintLine(PaintLineEventArgs e)
         {
             base.OnPaintLine(e);
-            // 表头行的左侧 gutter 画一个小表格标签：点击后宿主用 LoopApp 渲染这张表。
-            // 画在 OnPaintLine（每行回调，行 y 坐标现成），命中走 TableTagAt 的同一矩形。
-            if (TableTagBounds(e.LineIndex) is not { IsEmpty: false } r) return;
-            TableTagIcon.Draw(e.Graphics, r);
+            // 表头行/工具行的左侧 gutter 画一个小标签：表头点开表格，工具行点开完整内容浮层。
+            // 画在 OnPaintLine（每行回调，行 y 坐标现成），命中走对应 *TagAt 的同一矩形。
+            if (ToolTagBounds(e.LineIndex) is not { IsEmpty: false } tr)
+            {
+                if (TableTagBounds(e.LineIndex) is not { IsEmpty: false } r) return;
+                TableTagIcon.Draw(e.Graphics, r);
+                return;
+            }
+            ToolTagIcon.Draw(e.Graphics, tr);
         }
 
         protected override void OnMouseUp(MouseEventArgs e)

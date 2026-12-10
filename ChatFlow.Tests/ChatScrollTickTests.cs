@@ -267,6 +267,46 @@ namespace ChatFlow.Tests
         }
 
         [StaFact]
+        public void ScrollPreviewAndJumpMenu_SharePopUpBackground_DistinctFromChatBack()
+        {
+            using var flow = new ChatFlowControl
+            {
+                Size = new Size(900, 500),
+                ChatFont = new Font("Microsoft YaHei UI", 9F)
+            };
+            using var host = new Form { Size = new Size(940, 560) };
+            host.Controls.Add(flow);
+            host.Show();
+            try
+            {
+                flow.Bind(Book(6));
+                Pump(300);
+
+                void AssertShared()
+                {
+                    var popup = (Color)typeof(ChatFlowControl)
+                        .GetProperty("PopupBackColor", BindingFlags.Instance | BindingFlags.NonPublic)
+                        .GetValue(flow);
+                    var menu = (Control)Field(flow, "jumpMenu");
+                    var menuBack = (Color)menu.GetType()
+                        .GetProperty("BackdropColor", BindingFlags.Instance | BindingFlags.NonPublic)
+                        .GetValue(menu);
+                    Assert.Equal(popup, menuBack);
+                    Assert.NotEqual(flow.BackColor, popup);
+                }
+
+                AssertShared();
+                ChatTheme.Set(TestPalette.Dark);
+                try { AssertShared(); }
+                finally { ChatTheme.Set(null); }
+            }
+            finally
+            {
+                host.Hide();
+            }
+        }
+
+        [StaFact]
         public void CompactPreview_CollapsesWhitespaceAndHandlesEmpty()
         {
             Assert.Equal("a b c", ChatFlowControl.CompactPreview("a\n\n  b\tc\n", 40));

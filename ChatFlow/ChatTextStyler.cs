@@ -236,6 +236,10 @@ namespace ChatFlow
         private static string NormalizeNewlines(string text)
             => text.IndexOf('\r') < 0 ? text : text.Replace("\r\n", "\n");
 
+        /// <summary>一行是否是工具行（新格式 " >> Tool[args]" / 旧格式 "» tool(args)"）；gutter 图标与样式共用同一口径。</summary>
+        internal static bool IsToolLineText(string line)
+            => ToolLineRegex.IsMatch(line) || ToolCallRegex.IsMatch(line.TrimEnd('\r'));
+
         /// <summary>工具行里要染色的位置：工具名、左方括号、行尾右方括号。`&gt;&gt;` 前缀、参数与耗时保持正文色。</summary>
         private static List<TextSpan> CollectToolMarkSpans(string text)
         {
@@ -889,7 +893,7 @@ namespace ChatFlow
             string[] lines = text.Split('\n');
             var isToolLine = new bool[lines.Length];
             for (int i = 0; i < lines.Length; i++)
-                isToolLine[i] = ToolLineRegex.IsMatch(lines[i]) || ToolCallRegex.IsMatch(lines[i].TrimEnd('\r'));
+                isToolLine[i] = IsToolLineText(lines[i]);
 
             int line = 0, depth = 0, startLine = -1, startIndex = -1;
             bool inStr = false, esc = false;

@@ -392,6 +392,26 @@ namespace ChatFlow
 
         private readonly ToolTip jumpTip = new();
 
+        /// <summary>
+        /// 浮层统一底色：优先用主题的 MenuBack（与正文底色分开），否则在聊天区底色上提一档。
+        /// 滚动概要浮窗与「跳到顶部/末尾」悬停菜单共用，避免各自配色与正文混淆。
+        /// </summary>
+        private Color PopupBackColor
+        {
+            get
+            {
+                var palette = ChatTheme.Current;
+                if (palette != null && !palette.MenuBack.IsEmpty) return palette.MenuBack;
+                return Brighten(BackColor, palette == null ? 0.08 : 0.10);
+            }
+        }
+
+        private static Color Brighten(Color color, double amount)
+        {
+            static int Lift(int c, double a) => (int)Math.Round(c + (255 - c) * a);
+            return Color.FromArgb(Lift(color.R, amount), Lift(color.G, amount), Lift(color.B, amount));
+        }
+
         /// <summary>是否处于内容末尾（滚动条不可见=内容不足一屏，也算末尾）。</summary>
         private bool IsAtEnd => !vbar.Visible || vbar.Value >= MaxScrollValue;
 
@@ -415,7 +435,8 @@ namespace ChatFlow
             if (!settingScrollInternally)
             {
                 autoScrollToEnd = IsAtEnd;
-                HideJumpMenu();   // 用户自己滚了：挂着的轮次菜单不再对应当前位置
+                HideJumpMenu();   // 用户自己滚了：挂着的菜单不再对应当前位置
+                HideToolPopup();
                 // 滑块靠近某轮刻线时贴上去；贴住后由递归进来的这次回调负责重排，这里直接交回
                 if (ApplyScrollMagnet()) return;
                 PauseMarkdown();   // 用户正在翻历史：先按纯文本排，停稳后再补 markdown
@@ -629,6 +650,7 @@ namespace ChatFlow
         protected override void Dispose(bool disposing)
         {
             if (disposing) ChatTheme.Changed -= OnAppThemeChanged;
+            if (disposing) HideToolPopup();
             if (disposing) { markdownDelay.Dispose(); markdownPump.Dispose(); }
             if (disposing) scrollDragIdle.Dispose();
             if (disposing) flashPulse.Dispose();
@@ -1694,6 +1716,7 @@ namespace ChatFlow
                         row.ThinkingToggled += Row_ThinkingToggled;
                         row.LinkClicked += Row_LinkClicked;
             row.TableAppClicked += Row_TableAppClicked;
+            row.ToolRowClicked += Row_ToolRowClicked;
                         row.ShowSelection = showSelection;
                         if (measured != cached)
                         {
@@ -1829,6 +1852,7 @@ namespace ChatFlow
             row.ThinkingToggled -= Row_ThinkingToggled;
             row.LinkClicked -= Row_LinkClicked;
             row.TableAppClicked -= Row_TableAppClicked;
+            row.ToolRowClicked -= Row_ToolRowClicked;
             row.Item = null;
             row.Visible = false;
             rowPool.Add(row);
@@ -1839,6 +1863,9 @@ namespace ChatFlow
 
         private void Row_TableAppClicked(ChatFlowItem item, string text)
             => TableAppClicked?.Invoke(this, new ChatTableAppClickedEventArgs(item, text));
+
+        private void Row_ToolRowClicked(ChatFlowItem item, string text, Point screenAt)
+            => ShowToolPopup(text, screenAt);
 
         private void Row_ThinkingToggled(ChatFlowItem item)
         {
@@ -2306,6 +2333,7 @@ namespace ChatFlow
         protected override void OnVisibleChanged(EventArgs e)
         {
             base.OnVisibleChanged(e);
+            if (!Visible) HideToolPopup();
             if (!Visible || !laidOutHidden) return;
             laidOutHidden = false;
             RemeasureLayout();

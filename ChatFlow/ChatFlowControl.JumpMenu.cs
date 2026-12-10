@@ -264,23 +264,8 @@ namespace ChatFlow
             /// <summary>浮层可见内容到控件边的留白（阴影带），布局与命中计算都要扣掉。</summary>
             private int Inset => ShadowMargin;
 
-            /// <summary>浮层底色： themes 给了独立 MenuBack 就用，否则在正文底色上提一档。</summary>
-            private Color BackdropColor
-            {
-                get
-                {
-                    var palette = ChatTheme.Current;
-                    if (palette != null && !palette.MenuBack.IsEmpty) return palette.MenuBack;
-                    var parent = Parent?.BackColor ?? Color.White;
-                    return Brighten(parent, palette == null ? 0.08 : 0.10);
-                }
-            }
-
-            private static Color Brighten(Color color, double amount)
-            {
-                static int Lift(int c, double a) => (int)Math.Round(c + (255 - c) * a);
-                return Color.FromArgb(Lift(color.R, amount), Lift(color.G, amount), Lift(color.B, amount));
-            }
+            /// <summary>浮层底色：与主类统一口径（主题 MenuBack，或正文底色提一档）。</summary>
+            private Color BackdropColor => Owner.PopupBackColor;
 
             private int Dip(int value) => (int)Math.Round(value * DeviceDpi / 96f);
 

@@ -382,7 +382,7 @@ namespace ChatFlow
         private void PaintScrollPreview(Graphics g, Size size, Font captionFont, Font bodyFont)
         {
             var palette = ChatTheme.Current;
-            Color back = palette?.Control ?? Color.White;
+            Color back = PopupBackColor;
             Color fore = palette?.Fore ?? Color.FromArgb(0x1F, 0x1F, 0x1F);
             Color dim = palette?.ForeDim ?? Color.Gray;
             Color border = palette?.Border ?? Color.FromArgb(0xE8, 0xE8, 0xE8);
