@@ -59,6 +59,10 @@ namespace ChatFlow
         private bool throttleActive;
         private string throttleHint = "";
 
+        /// <summary>本轮步数超阈值：在「工作中…」行右侧画「让他收尾」按钮（宿主按步数判定）。</summary>
+        private bool thinkingAction;
+        private string thinkingActionText = "";
+
         /// <summary>页面不在前台：只收数据，不做布局、行绑定与 markdown 重排。</summary>
         private bool suspendRendering;
         private bool renderDirty;
@@ -190,6 +194,29 @@ namespace ChatFlow
 
         /// <summary>点了限流标签（只在限流中触发）：宿主弹「跳过限流 5/10/30 分钟」菜单。</summary>
         public event EventHandler ThinkingClicked;
+
+        /// <summary>点了指示行右侧的「让他收尾」按钮。</summary>
+        public event EventHandler ThinkingActionClicked;
+
+        /// <summary>在「工作中…」胶囊上点右键：宿主弹催促/收尾菜单（限流时另加跳过限流）。</summary>
+        public event EventHandler ThinkingMenuRequested;
+
+        /// <summary>超阈值时在「工作中…」行右侧显示收尾按钮；false 收回。</summary>
+        public void SetThinkingAction(bool visible)
+        {
+            if (thinkingAction == visible) return;
+            thinkingAction = visible;
+            foreach (var row in thinkingRows.Values) row.ActionVisible = visible;
+        }
+
+        /// <summary>收尾按钮的悬停说明（按钮只画图标，文字进 tooltip）。</summary>
+        public void SetThinkingActionText(string text)
+        {
+            string next = text ?? "";
+            if (string.Equals(thinkingActionText, next, StringComparison.Ordinal)) return;
+            thinkingActionText = next;
+            foreach (var row in thinkingRows.Values) row.ActionText = next;
+        }
 
         /// <summary>限流状态：把末尾「工作中…」指示行换成「限流中…」（换底色、带悬停提示），false 恢复。</summary>
         public void SetThinkingThrottle(bool active, string hint)
@@ -1671,12 +1698,16 @@ namespace ChatFlow
                             {
                                 thinking = new ChatThinkingRow { Visible = true };
                                 thinking.Clicked += (_, e) => ThinkingClicked?.Invoke(this, e);
+                                thinking.ActionClicked += (_, e) => ThinkingActionClicked?.Invoke(this, e);
+                                thinking.MenuRequested += (_, e) => ThinkingMenuRequested?.Invoke(this, e);
                                 Controls.Add(thinking);
                             }
                             thinkingRows[item] = thinking;
                         }
                         thinking.Throttled = throttleActive;
                         thinking.Hint = throttleHint;
+                        thinking.ActionVisible = thinkingAction;
+                        thinking.ActionText = thinkingActionText;
                         // 只有本回合还在流式时才跑旋转节拍；收尾后停表，避免空闲行 55ms 空转重绘（F-3185bf7d）
                         thinking.Busy = item.Turn?.Streaming == true;
                         int measuredThinking = thinking.Bind(rowWidth);

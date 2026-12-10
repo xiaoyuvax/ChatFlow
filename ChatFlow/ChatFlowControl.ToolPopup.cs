@@ -27,6 +27,8 @@ namespace ChatFlow
                 Padding = Padding.Empty,
                 Margin = Padding.Empty,
                 AutoSize = false,
+                // panel 自己画圆角边框：系统边框与矩形阴影会盖住圆角，都关掉
+                DropShadowEnabled = false,
             };
             var host = new ToolStripControlHost(panel)
             {
@@ -37,6 +39,11 @@ namespace ChatFlow
             };
             toolDrop.Items.Add(host);
             toolDrop.Size = host.Size;
+            // 与 panel 同一个圆角 Region：ToolStripDropDown 是独立窗口，只给 panel 设 Region 外面还是直角窗框
+            int d = (int)Math.Round(panel.DeviceDpi / 96f);
+            var r = panel.PopupSize;
+            toolDrop.Region = new Region(ToolLinePanel.RoundRect(
+                new Rectangle(0, 0, r.Width - 1, r.Height - 1), 6 * d));
             toolDrop.Closed += (_, _) => toolDrop = null;
             toolDrop.Show(screenAt);
         }
@@ -57,11 +64,10 @@ namespace ChatFlow
         /// </summary>
         private sealed class ToolLinePanel : Control
         {
-            private const int Pad = 10;
+            private const int Pad = 12;
             private const int Inset = 3;
             private static readonly TextFormatFlags Flags =
                 TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
-
             private string text = "";
             private Font font;
             private List<string> lines = [];
@@ -85,14 +91,17 @@ namespace ChatFlow
                 font = displayFont ?? new Font("Microsoft YaHei UI", 9F);
                 int d = (int)Math.Round(DeviceDpi / 96f);
                 int pad = Pad * d;
-                int textW = Math.Max(1, maxWidth - pad * 2 - Inset * 2);
+                // 右侧留 3px 呼吸空间：测量与绘制的宽度取整会差 1px，不垫底末字符会贴边被裁一半
+                int extra = 3 * d;
+                int textW = Math.Max(1, maxWidth - pad * 2 - Inset * 2 - extra);
                 lines = Wrap(text, font, textW);
                 lineH = Math.Max(1, TextRenderer.MeasureText("Hg", font).Height + 2);
                 int widest = 0;
                 foreach (string line in lines)
                     widest = Math.Max(widest, TextRenderer.MeasureText(line, font,
                         new Size(textW, int.MaxValue), Flags).Width);
-                int w = Math.Max(1, Math.Min(maxWidth, Math.Max(80 * d, widest + pad * 2 + Inset * 2)));
+                int w = Math.Max(1, Math.Min(maxWidth,
+                    Math.Max(80 * d, widest + pad * 2 + Inset * 2 + extra)));
                 int chrome = pad * 2 + Inset * 2;
                 int maxH = MaxHeight(lineH, chrome);
                 int keep = lines.Count;
@@ -110,6 +119,7 @@ namespace ChatFlow
                 int h = lines.Count * lineH + chrome;
                 PopupSize = new Size(w, h);
                 Size = PopupSize;
+                // panel 与宿主 toolDrop 用同一个圆角 Region：独立窗口的形状由 toolDrop 决定
                 Region = new Region(RoundRect(new Rectangle(0, 0, w - 1, h - 1), 6 * d));
                 Invalidate();
             }
@@ -130,6 +140,13 @@ namespace ChatFlow
                 }
             }
 
+            /// <summary>
+            /// 断行优先挑「好位置」：空格、逗号、等号、分号、&amp;、|、括号、斜杠这类分隔符之后。
+            /// 长 token（路径、URL）无处可断才硬切，避免一屏里到处是断在半截参数的行。
+            /// </summary>
+            private static readonly char[] BreakAfter =
+                [' ', ',', '=', ';', '&', '|', '(', ')', '[', ']', '{', '}', '/', '\\', ':', '"'];
+
             private static List<string> Wrap(string value, Font f, int maxW)
             {
                 var result = new List<string>();
@@ -144,8 +161,13 @@ namespace ChatFlow
                     {
                         int fit = FittingLength(line, start, f, size, maxW);
                         if (fit <= 0) fit = 1;
-                        result.Add(line.Substring(start, fit));
-                        start += fit;
+                        int end = start + fit;
+                        // 找 fit 内最后一个「可断字符」，从那里断开（断点后紧跟的空白留给下一行开头裁剪）
+                        int cut = end - 1;
+                        while (cut > start && !BreakAfter.Contains(line[cut - 1])) cut--;
+                        int realEnd = cut > start && cut < end ? cut : end;
+                        result.Add(line.Substring(start, realEnd - start));
+                        start = realEnd;
                     }
                 }
                 return result;
@@ -168,7 +190,8 @@ namespace ChatFlow
                 return best;
             }
 
-            private static GraphicsPath RoundRect(Rectangle r, int radius)
+            /// <summary>圆角路径（供浮层面板与 toolDrop 窗口共享：两处必须同一个形状）。</summary>
+            internal static GraphicsPath RoundRect(Rectangle r, int radius)
             {
                 var path = new GraphicsPath();
                 int d = Math.Min(radius * 2, Math.Min(r.Width, r.Height));

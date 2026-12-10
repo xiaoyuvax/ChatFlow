@@ -33,6 +33,11 @@ namespace ChatFlow
         private Color penKey;
         private float penStroke;
         private bool busy = true;
+        private Rectangle pillHit;
+        private Rectangle actionHit;
+        private bool actionVisible;
+        private string actionText = "";
+        private readonly ToolTip actionTip = new() { InitialDelay = 400 };
 
         /// <summary>限流生效：文案换成「限流中…」、底色换成警示色，可点击弹出跳过菜单。</summary>
         public bool Throttled
@@ -42,7 +47,6 @@ namespace ChatFlow
             {
                 if (throttled == value) return;
                 throttled = value;
-                Cursor = value ? Cursors.Hand : Cursors.Default;
                 Invalidate();
             }
         }
@@ -72,13 +76,66 @@ namespace ChatFlow
             }
         }
 
-        /// <summary>点击限流标签：宿主弹「跳过限流 5/10/30 分钟」菜单。</summary>
+        /// <summary>点击限流标签：宿主弹该状态对应的菜单（限流时是跳过限流）。</summary>
         public event EventHandler Clicked;
 
-        protected override void OnClick(EventArgs e)
+        /// <summary>超阈值时行右侧的「让他收尾」图标按钮被点。</summary>
+        public event EventHandler ActionClicked;
+
+        /// <summary>在胶囊上点右键：宿主弹「催促 / 让他收尾」（限流时再加跳过限流）。</summary>
+        public event EventHandler MenuRequested;
+
+        /// <summary>右侧收尾按钮是否显示（宿主按本轮步数判定；只在超阈值时出现）。</summary>
+        public bool ActionVisible
         {
-            base.OnClick(e);
-            if (throttled) Clicked?.Invoke(this, e);
+            get => actionVisible;
+            set
+            {
+                if (actionVisible == value) return;
+                actionVisible = value;
+                // 悬停说明只在按钮真的画出来时挂上，否则整行空白处也会弹「让他收尾」
+                actionTip.SetToolTip(this, value ? actionText : "");
+                Invalidate();
+            }
+        }
+
+        /// <summary>收尾按钮的悬停说明：按钮只画图标，文字进 tooltip。</summary>
+        public string ActionText
+        {
+            get => actionText;
+            set
+            {
+                string next = value ?? "";
+                if (string.Equals(actionText, next, StringComparison.Ordinal)) return;
+                actionText = next;
+                actionTip.SetToolTip(this, actionVisible ? actionText : "");
+            }
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button == MouseButtons.Right)
+            {
+                // 右键只在胶囊上有菜单：行右半边的空白不弹
+                if (pillHit.Contains(e.Location)) MenuRequested?.Invoke(this, EventArgs.Empty);
+                return;
+            }
+            if (e.Button != MouseButtons.Left) return;
+            // 先判收尾按钮：漏了这一层，点按钮会顺手弹出跳过限流菜单
+            if (actionVisible && actionHit.Contains(e.Location))
+            {
+                ActionClicked?.Invoke(this, EventArgs.Empty);
+                return;
+            }
+            if (throttled && pillHit.Contains(e.Location)) Clicked?.Invoke(this, EventArgs.Empty);
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            Cursor = (actionVisible && actionHit.Contains(e.Location))
+                || (throttled && pillHit.Contains(e.Location)) ? Cursors.Hand : Cursors.Default;
         }
 
         public ChatThinkingRow()
@@ -149,6 +206,7 @@ namespace ChatFlow
 
             // 淡色胶囊底：让指示条在深浅主题上都不会“浮”在正文里；限流时换成警示色
             var pillRect = new Rectangle(left, top, pillWidth, pillHeight);
+            pillHit = pillRect;
             if (pillPath == null || pillPathRect != pillRect)
             {
                 pillPath?.Dispose();
@@ -170,6 +228,17 @@ namespace ChatFlow
             TextRenderer.DrawText(g, label, font,
                 new Rectangle(left + pad + icon + gap, top, textWidth + 2, pillHeight), fore,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+
+            // 超阈值时右侧出「让他收尾」纯图标按钮：只画图标，文字进 tooltip
+            if (actionVisible)
+            {
+                int hit = S(30);
+                int drawn = S(22);
+                actionHit = new Rectangle(Width - S(10) - hit, Math.Max(0, (Height - hit) / 2), hit, hit);
+                ChatThinkingIcons.Draw(g, new RectangleF(
+                    actionHit.X + (hit - drawn) / 2f, actionHit.Y + (hit - drawn) / 2f, drawn, drawn), true);
+            }
+            else actionHit = Rectangle.Empty;
         }
 
         protected override void Dispose(bool disposing)
@@ -180,6 +249,7 @@ namespace ChatFlow
                 spin.Dispose();
                 font.Dispose();
                 hint.Dispose();
+                actionTip.Dispose();
                 pillPath?.Dispose();
                 fillBrush?.Dispose();
                 trackPen?.Dispose();

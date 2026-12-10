@@ -226,5 +226,25 @@ namespace ChatFlow.Tests
                 host.Dispose();
             }
         }
+
+        /// <summary>断行优先挑分隔符（空格、逗号、等号）之后断；纯长 token 无处可断才硬切。</summary>
+        [Fact]
+        public void Wrap_PrefersBreakAfterSeparators()
+        {
+            var method = typeof(ChatFlowControl).GetNestedType("ToolLinePanel", BindingFlags.NonPublic)!
+                .GetMethod("Wrap", BindingFlags.Static | BindingFlags.NonPublic)!;
+            var font = new Font("Consolas", 9F);
+            int maxW = 140;
+
+            // 有空格可断：断点落在空格后（空格本身留在行尾），下一行不出现「-flag」这种断半截
+            var a = (List<string>)method.Invoke(null, ["aaaa bbbb cccc dddd eeee ffff gggg hhhh", font, maxW])!;
+            Assert.True(a.Count > 1);
+            Assert.DoesNotContain(a, line => line.EndsWith("-") || line.Length == maxW);
+
+            // 纯长 token（路径/URL 无分隔符）：才允许硬切
+            var b = (List<string>)method.Invoke(null, ["a".PadRight(300, 'x'), font, maxW])!;
+            Assert.True(b.Count > 1);
+            Assert.All(b, line => Assert.Contains("x", line));
+        }
     }
 }

@@ -159,6 +159,11 @@ namespace ChatFlow
         [JsonIgnore]
         public bool Superseded { get; set; }
 
+        /// <summary>这一轮在远端快照里的序号（壳按锚点对齐后回填）：SuppressUi 回调轮的用户行为 null、
+        /// 没有正文锚点，靠它跨帧保持身份，不会每帧被删掉重建（RemoteTurnAligner 对齐用）。</summary>
+        [JsonIgnore]
+        public int? RemoteIndex { get; set; }
+
         [JsonIgnore]
         public int ToolStepCount { get; set; }
 
@@ -373,6 +378,17 @@ namespace ChatFlow
             turns.Add(turn);
             RaiseChanged();
         }
+
+        /// <summary>把轮插到指定位置（远端快照按锚点对齐后中间缺轮时补建；尾部插入等同 AddTurn）。</summary>
+        public void InsertTurn(int index, ChatTurn turn)
+        {
+            turns.Insert(Math.Clamp(index, 0, turns.Count), turn);
+            RaiseChanged();
+        }
+
+        /// <summary>轮在本体里的下标（引用相等）；不在则 -1。</summary>
+        public int IndexOf(ChatTurn turn)
+            => turn == null ? -1 : turns.FindIndex(t => ReferenceEquals(t, turn));
 
         public void RemoveTurns(HashSet<ChatTurn> set)
         {
