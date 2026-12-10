@@ -62,6 +62,48 @@ namespace ChatFlow
         public string ToolCallLines { get; set; } = string.Empty;
 
         /// <summary>
+        /// 与 <see cref="ToolCallLines"/> 逐条对应的完整调用文本（参数不省略）：点开 gutter 图标看原文用。
+        /// 按序号对齐（不是按行），条数与 ToolCallLines 的行数不一致（旧数据、错位）时按没有处理。
+        /// </summary>
+        [JsonIgnore]
+        public List<string> ToolDetails { get; set; } = [];
+
+        /// <summary>
+        /// 记一条工具行的完整调用文本（与 <see cref="ToolCallLines"/> 同步追加）。
+        /// 只留最近 <see cref="MaxToolDetails"/> 条：明细要随每拍快照传给界面，几百步的轮次全量带会把轮询撑爆；
+        /// 旧条数被裁掉时按末尾对齐匹配，`ToolDetailOf` 找不到就退回显示行（不张冠李戴）。
+        /// </summary>
+        public const int MaxToolDetails = 40;
+
+        /// <summary>追加一条完整调用文本（超出上限时丢最旧的）。</summary>
+        public void AddToolDetail(string detail)
+        {
+            ToolDetails ??= [];
+            ToolDetails.Add(detail ?? "");
+            if (ToolDetails.Count > MaxToolDetails)
+                ToolDetails.RemoveRange(0, ToolDetails.Count - MaxToolDetails);
+        }
+
+        /// <summary>某条显示行对应的完整调用文本；找不到（旧数据）返回 null，调用方退回显示行本身。
+        /// 按「末尾对齐」找：明细可以比显示行短（超长轮次只留最近若干条，见 <see cref="AddToolDetail"/>），
+        /// 但绝不张冠李戴——对不上就退回显示行。</summary>
+        public string ToolDetailOf(string displayLine)
+        {
+            if (string.IsNullOrEmpty(displayLine) || string.IsNullOrEmpty(ToolCallLines)
+                || ToolDetails == null || ToolDetails.Count == 0) return null;
+            string[] calls = ToolCallLines.Replace("\r\n", "\n").Split('\n');
+            string want = displayLine.TrimEnd('\r').Trim();
+            int count = Math.Min(calls.Length, ToolDetails.Count);
+            for (int k = 0; k < count; k++)
+            {
+                int ci = calls.Length - 1 - k, di = ToolDetails.Count - 1 - k;
+                if (string.Equals(calls[ci].TrimEnd('\r').Trim(), want, StringComparison.Ordinal))
+                    return string.IsNullOrEmpty(ToolDetails[di]) ? null : ToolDetails[di];
+            }
+            return null;
+        }
+
+        /// <summary>
         /// 思维片段与工具调用按发生顺序穿插后的文本（工具块形如 tool(args) · 1s）。
         /// 非空时聊天正文按这个顺序展示，思考区不再重复；旧数据为空则退回两段式。
         /// </summary>

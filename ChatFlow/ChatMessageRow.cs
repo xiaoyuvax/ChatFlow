@@ -105,6 +105,10 @@ namespace ChatFlow
         /// <summary>点击工具行左侧 gutter 图标后触发；宿主在浮动框里展示该行完整内容（屏幕坐标用于定位）。</summary>
         public event Action<ChatFlowItem, string, Point> ToolRowClicked;
 
+        /// <summary>某条显示行对应的完整调用文本（没有就退回显示行本身）。</summary>
+        private string DetailOfItem(string displayLine)
+            => Item?.Turn?.ToolDetailOf(displayLine) ?? displayLine;
+
         /// <summary>行内子控件取到焦点（用户点进正文/思考区/代码块）：行本身不取焦点，只能冒泡给容器。</summary>
         internal event EventHandler ChildFocused;
 
@@ -235,7 +239,7 @@ namespace ChatFlow
             txt.TableTagLeft += () => tableTip.Hide(txt);
             txt.ToolTagHovered += p => tableTip.Show(ToolTagIcon.Tip, txt, txt.PointToClient(p), 3000);
             txt.ToolTagLeft += () => tableTip.Hide(txt);
-            txt.ToolTagClicked += (line, at) => ToolRowClicked?.Invoke(Item, line, at);
+            txt.ToolTagClicked += (line, at) => ToolRowClicked?.Invoke(Item, DetailOfItem(line), at);
 
             lblThinking = new Label
             {
@@ -272,7 +276,7 @@ namespace ChatFlow
             txtThinking.LinkClicked += (kind, target) => LinkClicked?.Invoke(Item, kind, target);
             txtThinking.ToolTagHovered += p => tableTip.Show(ToolTagIcon.Tip, txtThinking, txtThinking.PointToClient(p), 3000);
             txtThinking.ToolTagLeft += () => tableTip.Hide(txtThinking);
-            txtThinking.ToolTagClicked += (line, at) => ToolRowClicked?.Invoke(Item, line, at);
+            txtThinking.ToolTagClicked += (line, at) => ToolRowClicked?.Invoke(Item, DetailOfItem(line), at);
 
             txt.ContextMenuRequested += p => owner.ShowChatMenu(Item, p);
             txtThinking.ContextMenuRequested += p => owner.ShowChatMenu(Item, p);
@@ -1361,21 +1365,23 @@ namespace ChatFlow
 #endif
     }
 
-    /// <summary>表格标签的图标：左侧边条（gutter）里的小表格，点击后宿主用 LoopApp 渲染该表。</summary>
+    /// <summary>表格标签的图标：左侧边条（gutter）里的小表格，点击后宿主用 LoopApp 渲染该表。
+    /// 与工具行图标一样用透明背景、只画线条：gutter 里不该出现成片的实色块。</summary>
     internal static class TableTagIcon
     {
-        /// <summary>在给定矩形里画一个实心表格图标（底色块 + 浅色表头分隔线与列分隔线），小尺寸下比细线框清楚。</summary>
+        /// <summary>在给定矩形里画一个表格图标：外框 + 表头分隔线 + 一条列分隔线。
+        /// 不给填充色——深色实块在小尺寸下更像噪声，线条在小图标里反而更清楚。</summary>
         internal static void Draw(Graphics g, Rectangle r)
         {
             if (r.Width < 6 || r.Height < 6) return;
             bool dark = ChatTheme.Current != null && ChatTheme.Current.Back.GetBrightness() < 0.5f;
             var fill = dark ? Color.FromArgb(0x7A, 0xA8, 0xD8) : Color.FromArgb(0x4A, 0x6E, 0x96);
-            var line = ChatTheme.Current?.Back ?? (dark ? Color.FromArgb(0x1E, 0x24, 0x2C) : Color.White);
             var old = g.SmoothingMode;
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            using (var brush = new SolidBrush(fill)) g.FillRectangle(brush, r);
             int w = Math.Max(1, r.Height / 8);
-            using var pen = new Pen(line, w);
+            using var pen = new Pen(fill, w);
+            var frame = new Rectangle(r.X + w / 2, r.Y + w / 2, r.Width - w, r.Height - w);
+            g.DrawRectangle(pen, frame);
             int hdr = r.Y + r.Height * 2 / 5;
             g.DrawLine(pen, r.X + w / 2, hdr, r.Right - w / 2, hdr);
             g.DrawLine(pen, r.X + r.Width / 2, hdr, r.X + r.Width / 2, r.Bottom - w / 2);
@@ -1383,7 +1389,8 @@ namespace ChatFlow
         }
     }
 
-    /// <summary>工具行标签的图标：gutter 里的小扳手，点击后在浮层里看完整工具行。</summary>
+    /// <summary>工具行标签的图标：gutter 里的小扳手，点击后在浮层里看完整工具行。
+    /// 透明背景、只画线条：gutter 很窄，整块反白底在长会话里会连成一条刺眼的杂色带。</summary>
     internal static class ToolTagIcon
     {
         internal const string Tip = "点击查看完整工具行";
@@ -1392,11 +1399,10 @@ namespace ChatFlow
         {
             if (r.Width < 6 || r.Height < 6) return;
             bool dark = ChatTheme.Current != null && ChatTheme.Current.Back.GetBrightness() < 0.5f;
-            var fill = dark ? Color.FromArgb(0x86, 0xC0, 0x8A) : Color.FromArgb(0x3F, 0x7D, 0x51);
-            var ink = ChatTheme.Current?.Back ?? (dark ? Color.FromArgb(0x1E, 0x24, 0x2C) : Color.White);
+            // 透明底：只留线条，颜色取主题强调色的低饱和版本（深浅主题各一档）
+            var ink = dark ? Color.FromArgb(0x9A, 0xB8, 0x8E) : Color.FromArgb(0x6E, 0x8A, 0x74);
             var old = g.SmoothingMode;
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            using (var brush = new SolidBrush(fill)) g.FillRectangle(brush, r);
             int cx = r.X + r.Width / 2, cy = r.Y + r.Height / 2;
             int rad = Math.Max(2, Math.Min(r.Width, r.Height) / 4);
             using var pen = new Pen(ink, Math.Max(1f, r.Height / 9f));
