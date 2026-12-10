@@ -62,6 +62,7 @@ namespace ChatFlow
         /// <summary>本轮步数超阈值：在「工作中…」行右侧画「让他收尾」按钮（宿主按步数判定）。</summary>
         private bool thinkingAction;
         private string thinkingActionText = "";
+        private string thinkingProgress = "";
 
         /// <summary>页面不在前台：只收数据，不做布局、行绑定与 markdown 重排。</summary>
         private bool suspendRendering;
@@ -216,6 +217,15 @@ namespace ChatFlow
             if (string.Equals(thinkingActionText, next, StringComparison.Ordinal)) return;
             thinkingActionText = next;
             foreach (var row in thinkingRows.Values) row.ActionText = next;
+        }
+
+        /// <summary>「工作中…」胶囊后面的进度（「40 步 · 3 分钟」）；空 = 不显示。</summary>
+        public void SetThinkingProgress(string text)
+        {
+            string next = text ?? "";
+            if (string.Equals(thinkingProgress, next, StringComparison.Ordinal)) return;
+            thinkingProgress = next;
+            foreach (var row in thinkingRows.Values) row.Progress = next;
         }
 
         /// <summary>限流状态：把末尾「工作中…」指示行换成「限流中…」（换底色、带悬停提示），false 恢复。</summary>
@@ -1708,6 +1718,7 @@ namespace ChatFlow
                         thinking.Hint = throttleHint;
                         thinking.ActionVisible = thinkingAction;
                         thinking.ActionText = thinkingActionText;
+                        thinking.Progress = thinkingProgress;
                         // 只有本回合还在流式时才跑旋转节拍；收尾后停表，避免空闲行 55ms 空转重绘（F-3185bf7d）
                         thinking.Busy = item.Turn?.Streaming == true;
                         int measuredThinking = thinking.Bind(rowWidth);

@@ -37,6 +37,7 @@ namespace ChatFlow
         private Rectangle actionHit;
         private bool actionVisible;
         private string actionText = "";
+        private string progress = "";
         private readonly ToolTip actionTip = new() { InitialDelay = 400 };
 
         /// <summary>限流生效：文案换成「限流中…」、底色换成警示色，可点击弹出跳过菜单。</summary>
@@ -109,6 +110,20 @@ namespace ChatFlow
                 if (string.Equals(actionText, next, StringComparison.Ordinal)) return;
                 actionText = next;
                 actionTip.SetToolTip(this, actionVisible ? actionText : "");
+            }
+        }
+
+        /// <summary>胶囊后面的进度后缀（「40 步 · 3 分钟」）：空 = 不显示。</summary>
+        public string Progress
+        {
+            get => progress;
+            set
+            {
+                string next = value ?? "";
+                if (string.Equals(progress, next, StringComparison.Ordinal)) return;
+                progress = next;
+                measuredLabel = null;   // 文案变了：宽度缓存作废
+                Invalidate();
             }
         }
 
@@ -185,7 +200,8 @@ namespace ChatFlow
         {
             Color accent = throttled ? ThrottleAccent : ChatTheme.Current?.Accent ?? Color.FromArgb(0x16, 0x77, 0xFF);
             Color fore = throttled ? ThrottleAccent : ChatTheme.Current?.ForeDim ?? Color.FromArgb(0x5F, 0x6E, 0x7E);
-            string label = throttled ? ThrottledText : WorkingText;
+            string label = (throttled ? ThrottledText : WorkingText)
+                + (progress.Length > 0 ? " · " + progress : "");
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
 
