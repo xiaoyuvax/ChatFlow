@@ -165,7 +165,10 @@ namespace ChatFlow
                         // 找 fit 内最后一个「可断字符」，从那里断开（断点后紧跟的空白留给下一行开头裁剪）
                         int cut = end - 1;
                         while (cut > start && !BreakAfter.Contains(line[cut - 1])) cut--;
-                        int realEnd = cut > start && cut < end ? cut : end;
+                        // 断点太靠前会产出「C:」这类两三个字符的碎行（路径里的 : \ / " 都是可断字符，
+                        // 长路径 fit 很大时断点会一路退回开头）；断点不足本行一半宽度就放弃，
+                        // 直接按宽度硬切，每行尽量用满可用宽度（折行只由宽度限制触发）。
+                        int realEnd = cut > start && cut < end && cut - start >= (end - start) / 2 ? cut : end;
                         result.Add(line.Substring(start, realEnd - start));
                         start = realEnd;
                     }

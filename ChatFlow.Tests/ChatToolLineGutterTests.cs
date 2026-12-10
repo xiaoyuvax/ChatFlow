@@ -246,5 +246,27 @@ namespace ChatFlow.Tests
             Assert.True(b.Count > 1);
             Assert.All(b, line => Assert.Contains("x", line));
         }
+
+        /// <summary>长路径里分隔符密集（C:\ 这种）时，断点太靠前就不再折：一行不该只剩两三个字符。</summary>
+        [Fact]
+        public void Wrap_LongPath_DoesNotBreakIntoTinyFragments()
+        {
+            var method = typeof(ChatFlowControl).GetNestedType("ToolLinePanel", BindingFlags.NonPublic)!
+                .GetMethod("Wrap", BindingFlags.Static | BindingFlags.NonPublic)!;
+            var font = new Font("Consolas", 9F);
+            int maxW = 140;
+
+            string path = "C:\\Users\\Xiaoyu\\AppData\\Roaming\\OpenLoop\\chats\\一个很长的会话文件.json";
+            var lines = (List<string>)method.Invoke(null, [path, font, maxW])!;
+
+            Assert.True(lines.Count > 1, "路径超宽应折成多行");
+            // 除最后一行外，每行都用到了宽度（至少 maxW 的 40%），不允许 2~3 个字符的碎行
+            for (int i = 0; i < lines.Count - 1; i++)
+            {
+                int w = TextRenderer.MeasureText(lines[i], font).Width;
+                Assert.True(w > maxW * 4 / 10,
+                    $"第 {i + 1} 行只有 {lines[i].Length} 字符（宽 {w}px），是碎行：{lines[i]}");
+            }
+        }
     }
 }
