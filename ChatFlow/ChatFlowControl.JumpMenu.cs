@@ -82,14 +82,16 @@ namespace ChatFlow
         /// <summary>
         /// 宿主用（/fork）：在聊天区底部弹一轮次选择框，点一行回调那一轮，不跳转也不动滚动跟随。
         /// 清单与滚动条刻度同一口径：只列有用户输入的轮，最近的在最上面（第一行 = 全部上下文）。
+        /// 正在跑的那一轮不列（内容还没收尾，复制不过去）：运行时照样能分叉到它之前的轮次。
+        /// 返回 false = 没有可选的轮次，没有展开。
         /// </summary>
-        public void ShowTurnPicker(Action<ChatTurn> pick)
+        public bool ShowTurnPicker(Action<ChatTurn> pick)
         {
-            if (IsDisposed || pick == null || DataSource == null) return;
+            if (IsDisposed || pick == null || DataSource == null) return false;
             var turns = new List<ChatTurn>();
             foreach (var turn in DataSource.Turns)
-                if (turn?.User != null && !turn.IsNote) turns.Add(turn);
-            if (turns.Count == 0) return;
+                if (turn?.User != null && !turn.IsNote && !turn.Streaming) turns.Add(turn);
+            if (turns.Count == 0) return false;
 
             var entries = new List<(ChatTurn Turn, string Text)>(turns.Count);
             for (int i = turns.Count - 1; i >= 0; i--)
@@ -102,6 +104,7 @@ namespace ChatFlow
             jumpMenu.Open(entries);
             LayoutJumpMenu();
             jumpHoverPoll.Stop();   // 选择框等用户点选：鼠标移开不收起
+            return true;
         }
 
         /// <summary>点了菜单某一项：选择模式下回调宿主，悬停菜单模式下照旧跳到那一轮。</summary>

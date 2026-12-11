@@ -302,5 +302,37 @@ namespace ChatFlow.Tests
                 host.Dispose();
             }
         }
+
+        [StaFact]
+        public void ShowTurnPicker_SkipsRunningTurn()
+        {
+            var flow = Host(out var host);
+            try
+            {
+                var book = Book(3);
+                book.Turns[book.Turns.Count - 1].Streaming = true;   // 最后一轮正在跑：不该出现在清单里
+                flow.Bind(book);
+                Pump(400);
+
+                Assert.True(flow.ShowTurnPicker(_ => { }));
+                Pump(120);
+                var texts = flow.JumpMenuTexts;
+                Assert.Equal(2, texts.Count);
+                Assert.Contains("第 2 个问题", texts[0]);
+
+                flow.HideJumpMenu();
+                var only = Book(1);
+                only.Turns[0].Streaming = true;
+                flow.Bind(only);
+                Pump(120);
+                Assert.False(flow.ShowTurnPicker(_ => { }));          // 只有正在跑的那一轮：没有可复制的
+                Assert.False(flow.JumpMenuVisible);
+            }
+            finally
+            {
+                host.Hide();
+                host.Dispose();
+            }
+        }
     }
 }
