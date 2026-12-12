@@ -55,6 +55,12 @@ namespace ChatFlow
         private Font chatFont = new("Microsoft YaHei UI", 9F);
         private bool autoScrollToEnd = true;
 
+        /// <summary>隐藏原生滚动条（窄模式）：宽度归 0 —— 看不见也点不到，但「内容超一屏」的判定照旧，
+        /// 滚轮、跟随末尾、跳到末尾/顶部仍走原来那套。</summary>
+        private bool scrollBarHidden;
+        /// <summary>隐藏前的滚动条宽度（首次隐藏时记下，恢复时还原，含 DPI 缩放后的值）。</summary>
+        private int scrollBarWidth;
+
         /// <summary>限流状态：末尾「工作中…」指示行据此换成「限流中…」（换底色、带悬停提示）。</summary>
         private bool throttleActive;
         private string throttleHint = "";
@@ -67,6 +73,8 @@ namespace ChatFlow
         /// <summary>页面不在前台：只收数据，不做布局、行绑定与 markdown 重排。</summary>
         private bool suspendRendering;
         private bool renderDirty;
+        /// <summary>后台期间只有流式正文增量（无轮次/分段增减）：恢复时走局部更新，不必整表重建。</summary>
+        private bool streamingDirty;
 
         /// <summary>本次浏览里用户点开/收起过的折叠区（轮 + 分段）；没点过的历史行向上回溯时默认折叠。</summary>
         private readonly HashSet<(ChatTurn Turn, int Phase)> thinkingTouched = [];
@@ -337,6 +345,49 @@ namespace ChatFlow
             }
         }
 
+        /// <summary>
+        /// 隐藏原生滚动条（窄模式用）：把滚动条宽度收成 0，透出聊天区底色，鼠标也点不到。
+        /// 只改「画不画得出来」，不改 <see cref="vbar.Visible"/> 承载的「内容超一屏」语义：
+        /// 滚轮滚动、跟随末尾、跳到末尾/顶部、刻度磁吸的判定全部照旧。
+        /// </summary>
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        public bool ScrollBarHidden
+        {
+            get => scrollBarHidden;
+            set
+            {
+                if (scrollBarHidden == value) return;
+                scrollBarHidden = value;
+                ApplyScrollBarHidden();
+            }
+        }
+
+        private void ApplyScrollBarHidden()
+        {
+            if (IsDisposed) return;
+            if (scrollBarHidden)
+            {
+                if (scrollBarWidth <= 0)
+                    scrollBarWidth = vbar.Width > 0 ? vbar.Width : SystemInformation.VerticalScrollBarWidth;
+                vbar.Enabled = false;
+                vbar.Dock = DockStyle.None;   // 停靠着的控件改宽度会被布局改回去
+                vbar.Bounds = new Rectangle(0, 0, 0, 0);
+            }
+            else
+            {
+                vbar.Enabled = true;
+                vbar.Dock = DockStyle.Right;
+                if (scrollBarWidth > 0) vbar.Width = scrollBarWidth;
+            }
+            // 行宽变了（换行、高度全变）：按新宽度重新测一遍
+            ClearHeights();
+            foreach (var row in realized.Values.ToArray()) ReleaseRow(row);
+            UpdateScrollAndLayout();
+            UpdateJumpToEndButton();
+            UpdateJumpToTopButton();
+            Invalidate();
+        }
+
         /// <summary>暂停渲染：会话页切走时只保留数据更新，不做布局、行绑定与 markdown 重排。
         /// 恢复时先回到底部，再按最新数据整表重建（流式输出随之继续）。</summary>
         [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
@@ -362,7 +413,16 @@ namespace ChatFlow
                 if (renderDirty)
                 {
                     renderDirty = false;
+                    streamingDirty = false;
                     RebuildItems();
+                }
+                else if (streamingDirty)
+                {
+                    // 后台只攒了正文增量（无轮次/分段增减）：就地更新末轮，不整表重建。
+                    streamingDirty = false;
+                    var last = DataSource?.Turns.LastOrDefault();
+                    if (last != null) UpdateStreamingMessage(last, last.AssistantText, force: true);
+                    else ScrollToEnd();
                 }
                 else ScrollToEnd();
                 // 暂停期间停掉的节拍器：流式回合还在跑就重新起表（否则切回来尾部半行不跟着走）
@@ -2119,8 +2179,9 @@ namespace ChatFlow
             // （用户侧：正文不显示、一拖滚动条就弹回、选区被清掉）。
             if (fullText != null) turn.AssistantText = fullText;
 
-            // 页面不在前台：数据照常更新（切回来要看到最新），渲染等恢复后再做
-            if (suspendRendering) { renderDirty = true; return; }
+            // 页面不在前台：数据照常更新（切回来要看到最新），渲染等恢复后再做。
+            // 纯正文增量只标 streamingDirty：恢复时走就地更新，不必整表重建（后台会话多的卡顿主源）。
+            if (suspendRendering) { streamingDirty = true; return; }
 
             // 流式回合起来就把闪现节拍器叫醒（收尾时它自己停）
             if (turn.Streaming && !flashPulse.Enabled) flashPulse.Start();

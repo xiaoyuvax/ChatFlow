@@ -307,6 +307,48 @@ namespace ChatFlow.Tests
         }
 
         [StaFact]
+        public void ScrollBarHidden_CollapsesWidth_KeepsWheelScrolling()
+        {
+            using var flow = new ChatFlowControl
+            {
+                Size = new Size(900, 500),
+                ChatFont = new Font("Microsoft YaHei UI", 9F)
+            };
+            using var host = new Form { Size = new Size(940, 560) };
+            host.Controls.Add(flow);
+            host.Show();
+            try
+            {
+                flow.Bind(Book(12));
+                Pump(300);
+                var bar = Bar(flow);
+                Assert.True(bar.Visible);
+                int normalWidth = bar.Width;
+                Assert.True(normalWidth > 0);
+
+                flow.ScrollBarHidden = true;
+                Pump(200);
+                Assert.Equal(0, bar.Width);
+                Assert.False(bar.Enabled);
+                Assert.True(bar.Visible);   // 语义仍是「内容超一屏」
+
+                // 滚轮照旧能滚：从末尾往上滚
+                flow.ForwardWheel(120, false);
+                Pump(200);
+                Assert.True(bar.Value < bar.Maximum - bar.LargeChange + 1);
+
+                flow.ScrollBarHidden = false;
+                Pump(200);
+                Assert.Equal(normalWidth, bar.Width);
+                Assert.True(bar.Enabled);
+            }
+            finally
+            {
+                host.Hide();
+            }
+        }
+
+        [StaFact]
         public void CompactPreview_CollapsesWhitespaceAndHandlesEmpty()
         {
             Assert.Equal("a b c", ChatFlowControl.CompactPreview("a\n\n  b\tc\n", 40));

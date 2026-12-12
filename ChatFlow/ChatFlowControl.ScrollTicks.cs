@@ -102,7 +102,7 @@ namespace ChatFlow
         /// </summary>
         internal void BeginScrollDrag(bool fromMouse)
         {
-            if (IsDisposed || !vbar.Visible) return;
+            if (IsDisposed || !vbar.Visible || scrollBarHidden) return;
             if (!scrollDragging)
             {
                 scrollDragging = true;
@@ -135,7 +135,7 @@ namespace ChatFlow
         /// <summary>磁吸：滑块离某轮刻线足够近就贴上去（已经贴住时就交回正常流程）。</summary>
         private bool ApplyScrollMagnet()
         {
-            if (!scrollDragging || !vbar.Visible || items.Count == 0) return false;
+            if (!scrollDragging || !vbar.Visible || scrollBarHidden || items.Count == 0) return false;
             var ticks = EnsureScrollTicks();
             int max = MaxScrollValue;
             if (ticks.Count == 0 || max <= 0) return false;
