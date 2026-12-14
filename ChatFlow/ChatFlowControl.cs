@@ -490,7 +490,9 @@ namespace ChatFlow
         private readonly ToolTip jumpTip = new();
 
         /// <summary>
-        /// 浮层统一底色：优先用主题的 MenuBack（与正文底色分开），否则在聊天区底色上提一档。
+        /// 浮层统一底色：优先用主题的 MenuBack（与正文底色分开），否则按明暗方向推一档——
+        /// 浅色主题（palette==null，正文近白）把浮层压暗成浅灰，深色主题把浮层提亮，
+        /// 保证浮层与正文底色肉眼可辨（浅色下只提亮 0.08 时 245→246，几乎同色，边界不清）。
         /// 滚动概要浮窗与「跳到顶部/末尾」悬停菜单共用，避免各自配色与正文混淆。
         /// </summary>
         private Color PopupBackColor
@@ -499,7 +501,7 @@ namespace ChatFlow
             {
                 var palette = ChatTheme.Current;
                 if (palette != null && !palette.MenuBack.IsEmpty) return palette.MenuBack;
-                return Brighten(BackColor, palette == null ? 0.08 : 0.10);
+                return palette == null ? Darken(BackColor, 0.10) : Brighten(BackColor, 0.10);
             }
         }
 
@@ -507,6 +509,12 @@ namespace ChatFlow
         {
             static int Lift(int c, double a) => (int)Math.Round(c + (255 - c) * a);
             return Color.FromArgb(Lift(color.R, amount), Lift(color.G, amount), Lift(color.B, amount));
+        }
+
+        private static Color Darken(Color color, double amount)
+        {
+            static int Sink(int c, double a) => (int)Math.Round(c * (1 - a));
+            return Color.FromArgb(Sink(color.R, amount), Sink(color.G, amount), Sink(color.B, amount));
         }
 
         /// <summary>是否处于内容末尾（滚动条不可见=内容不足一屏，也算末尾）。</summary>

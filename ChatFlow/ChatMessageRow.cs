@@ -460,11 +460,16 @@ namespace ChatFlow
             // 勾选按整轮生效、由第一片代表：续片不单独出勾选框，免得只取消其中一段
             chk.Visible = _showSelection && !item.IsContinuation && !item.Notice;
             txt.BackColor = owner.BackColor;
+            // FCTB 的左侧 gutter（LeftIndent 区）有自己的底色 IndentBackColor，默认 WhiteSmoke：
+            // 不跟着聊天底色走就会在同一条正文左边留一条灰带，与散文块（GutterTagPanel 铺聊天底色）拼在一起
+            // 变成「有的白有的灰」。统一成聊天底色，只留竖线。
+            txt.IndentBackColor = owner.BackColor;
             txt.ForeColor = accentBody ? ChatTextStyler.NoticeFore
                 : P != null ? P.ChatFore : Color.FromArgb(0x1B, 0x26, 0x33);
             txtThinking.ForeColor = P != null ? P.ChatThinkingFore : Color.FromArgb(0x5F, 0x6E, 0x7E);
-            // 思考区底色与聊天背景一致，避免 FCTB 出现色块。
+            // 思考区底色与聊天背景一致，避免 FCTB 出现色块（gutter 同色，见上）。
             txtThinking.BackColor = owner.BackColor;
+            txtThinking.IndentBackColor = owner.BackColor;
             lblThinking.BackColor = owner.BackColor;
 
             // 思考区：有内容才显示折叠头；执行中的「思考中…」由末尾的动画行统一提示。
@@ -491,6 +496,7 @@ namespace ChatFlow
                 lblThinking.BackColor = back;
                 txtThinking.ForeColor = fore;
                 txtThinking.BackColor = back;
+                txtThinking.IndentBackColor = back;
             }
             string thinkingKey = (P?.GetHashCode() ?? 0) + "|" + (thinkingBoxShown ? "1|" : "0|") + font + "|" + _contentWidth + "|" + (thinkingText ?? "");
             bool thinkingChanged = thinkingKey != _thinkingKey;
@@ -615,6 +621,7 @@ namespace ChatFlow
                 {
                     var box = block.Code;
                     box.BackColor = owner.BackColor;
+                    box.IndentBackColor = owner.BackColor;   // gutter 与正文同色，只留竖线
                     string fontSpec = CodeFontFamily + "|" + font.Size + "|" + (int)font.Style;
                     if (block.CodeFontSpec != fontSpec)
                     {
@@ -689,6 +696,7 @@ namespace ChatFlow
                 Visible = false,
                 TabStop = false,
             };
+            box.IndentBackColor = owner.BackColor;   // gutter 铺聊天底色（默认 WhiteSmoke 会在正文左侧留灰带）
             // 折叠/展开后必须重测本行高度：否则行高停在旧值，展开的内容被矮行裁住（看起来点不开）
             box.FoldingToggled += () => owner.RequestRelayout(this);
             box.MouseWheelForwarded += (delta, ctrl) => owner.ForwardWheel(delta, ctrl);

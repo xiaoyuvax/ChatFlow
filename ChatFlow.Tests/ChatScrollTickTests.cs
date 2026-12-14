@@ -296,6 +296,14 @@ namespace ChatFlow.Tests
                 }
 
                 AssertShared();
+
+                // 浅色主题（palette==null）下浮层应比正文底色深：正文近白、浮层浅灰，肉眼可辨边界
+                Color chat = flow.BackColor;
+                Color popup = (Color)typeof(ChatFlowControl)
+                    .GetProperty("PopupBackColor", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .GetValue(flow);
+                Assert.True(chat.R + chat.G + chat.B > popup.R + popup.G + popup.B,
+                    $"浅色主题浮层应比正文深：正文 {chat}，浮层 {popup}");
                 ChatTheme.Set(TestPalette.Dark);
                 try { AssertShared(); }
                 finally { ChatTheme.Set(null); }
