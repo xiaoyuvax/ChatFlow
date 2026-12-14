@@ -2396,9 +2396,48 @@ namespace ChatFlow
             if (e is HandledMouseEventArgs hme) hme.Handled = true;
         }
 
+        /// <summary>上一次的客户区尺寸：resize 时只按「新露出的那一条带」补画，不整屏重画。</summary>
+        private Size lastClientSize;
+        private bool lastClientSizeKnown;
+
+        /// <summary>
+        /// 尺寸变大时把新露出的条带立刻按底色补上一遍。
+        /// WS_EX_COMPOSITED 下这条带在合成缓冲里是未初始化像素（深色主题接近黑、浅色主题是一块脏色），
+        /// 要等整块重绘完成才会被盖住——拖动窗口边缘时就能看到一条闪过的异色。
+        /// 这里只补「变大」的那两条（右/下），每像素代价是一条窄带而不是整屏，与不设 ResizeRedraw 的初衷一致。
+        /// </summary>
+        private void FillExposedOnGrow(int fromW, int fromH)
+        {
+            var size = ClientSize;
+            if (size.Width <= 0 || size.Height <= 0) return;
+            if (size.Width <= fromW && size.Height <= fromH) return;
+            if (!IsHandleCreated || !Visible) return;
+            // 只用窗口 DC 把「变大新露出的那两条带」直接填成聊天底色，再标脏让正常 paint 补上
+            // 滚动条/浮动按钮等内容。不走双缓冲整块位图（2750x1290 那种 35MB/帧的分配正是
+            // 拖动卡死的原因），这里的代价就是条带面积，拖动边缘每像素也扛得住。
+            using var g = CreateGraphics();
+            using var back = new SolidBrush(BackColor);
+            if (size.Width > fromW)
+            {
+                int x = Math.Min(fromW, size.Width);
+                g.FillRectangle(back, x, 0, size.Width - x, size.Height);
+                Invalidate(new Rectangle(x, 0, size.Width - x, size.Height));
+            }
+            if (size.Height > fromH)
+            {
+                int y = Math.Min(fromH, size.Height);
+                g.FillRectangle(back, 0, y, size.Width, size.Height - y);
+                Invalidate(new Rectangle(0, y, size.Width, size.Height - y));
+            }
+        }
+
         protected override void OnResize(EventArgs e)
         {
             base.OnResize(e);
+            // 先补露出的条带（下面几个早退分支都发生在「已经变大」之后，补画不能跟着一起被跳过）
+            if (lastClientSizeKnown) FillExposedOnGrow(lastClientSize.Width, lastClientSize.Height);
+            lastClientSize = ClientSize;
+            lastClientSizeKnown = true;
             if (inLayout) return;
             // 宿主把渲染挂着（平铺视图正在改方块布局）：宽度一会儿还会变，现在按旧宽度重测一遍纯属白做。
             // 恢复时 SuspendRendering=false 会整表重建 + ClearHeights，按最终宽度重测。
