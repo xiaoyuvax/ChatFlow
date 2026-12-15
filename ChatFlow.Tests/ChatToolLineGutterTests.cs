@@ -8,7 +8,7 @@ using WF = System.Windows.Forms;
 namespace ChatFlow.Tests
 {
     /// <summary>
-    /// 工具行 gutter 图标：识别工具行、点击后浮层显示完整行文本、浮层宽度封顶 ChatFlow 的 2/3。
+    /// 工具行 gutter 图标：识别工具行、点击后浮层显示完整行文本、浮层宽度封顶 ChatFlow 的 80%。
     /// </summary>
     [Collection("ThemeState")]
     public class ChatToolLineGutterTests
@@ -103,7 +103,7 @@ namespace ChatFlow.Tests
         }
 
         [StaFact]
-        public void ToolPopup_Width_NeverExceedsTwoThirdsOfFlow()
+        public void ToolPopup_Width_NeverExceedsFourFifthsOfFlow()
         {
             var flow = Host(out var host);
             try
@@ -116,8 +116,8 @@ namespace ChatFlow.Tests
 
                 var drop = (ToolStripDropDown)Field(flow, "toolDrop");
                 Assert.NotNull(drop);
-                int cap = flow.ClientSize.Width * 2 / 3;
-                Assert.True(drop.Size.Width <= cap, $"浮层宽度 {drop.Size.Width} 超过 2/3 上限 {cap}");
+                int cap = flow.ClientSize.Width * 4 / 5;
+                Assert.True(drop.Size.Width <= cap, $"浮层宽度 {drop.Size.Width} 超过 80% 上限 {cap}");
                 flow.HideToolPopup();
                 Assert.Null(Field(flow, "toolDrop"));
             }
@@ -194,7 +194,7 @@ namespace ChatFlow.Tests
             Assert.Null(turn.ToolDetailOf(" >> Step[0]"));
         }
 
-        /// <summary>浮层按内容自适应：短文本不撑满 2/3，长文本折成多行（高度随之增长）。</summary>
+        /// <summary>浮层按内容自适应：短文本不撑满 80%，长文本折成多行（高度随之增长）。</summary>
         [StaFact]
         public void ToolPopup_Size_FollowsText()
         {
@@ -215,8 +215,8 @@ namespace ChatFlow.Tests
                 Size big = PopupSize(flow);
                 flow.HideToolPopup();
 
-                Assert.True(small.Width < flow.ClientSize.Width * 2 / 3,
-                    $"短文本浮层宽度 {small.Width} 不该顶到 2/3 上限");
+                Assert.True(small.Width < flow.ClientSize.Width * 4 / 5,
+                    $"短文本浮层宽度 {small.Width} 不该顶到 80% 上限");
                 Assert.True(big.Width > small.Width, "长文本浮层该更宽");
                 Assert.True(big.Height > small.Height, "折行后浮层该更高");
             }
@@ -227,29 +227,61 @@ namespace ChatFlow.Tests
             }
         }
 
-        /// <summary>断行优先挑分隔符（空格、逗号、等号）之后断；纯长 token 无处可断才硬切。</summary>
+        /// <summary>折行只由显示宽度决定：分隔符（空格、逗号、等号）不算断点，每行都吃满可用宽度。</summary>
         [Fact]
-        public void Wrap_PrefersBreakAfterSeparators()
+        public void Wrap_BreaksOnlyByWidth_NotAtSeparators()
         {
             var method = typeof(ChatFlowControl).GetNestedType("ToolLinePanel", BindingFlags.NonPublic)!
                 .GetMethod("Wrap", BindingFlags.Static | BindingFlags.NonPublic)!;
             var font = new Font("Consolas", 9F);
             int maxW = 140;
 
-            // 有空格可断：断点落在空格后（空格本身留在行尾），下一行不出现「-flag」这种断半截
-            var a = (List<string>)method.Invoke(null, ["aaaa bbbb cccc dddd eeee ffff gggg hhhh", font, maxW])!;
+            // 文本里有大量空格可断，但折行必须按宽度贪心：每行（除末行）宽度应接近上限，不会在第一个空格就断
+            string text = "aaaa bbbb cccc dddd eeee ffff gggg hhhh";
+            var a = (List<string>)method.Invoke(null, [text, font, maxW])!;
             Assert.True(a.Count > 1);
-            Assert.DoesNotContain(a, line => line.EndsWith("-") || line.Length == maxW);
+            Assert.Equal(text, string.Concat(a));
+            const TextFormatFlags MeasureFlags =
+                TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+            for (int i = 0; i < a.Count - 1; i++)
+            {
+                int next = TextRenderer.MeasureText(a[i] + a[i + 1][..1], font,
+                    new Size(int.MaxValue, int.MaxValue), MeasureFlags).Width;
+                Assert.True(next > maxW,
+                    $"第 {i + 1} 行「{a[i]}」后还能再放一个字符（宽 {next}px ≤ {maxW}px），未吃满宽度就提前折行了");
+            }
 
-            // 纯长 token（路径/URL 无分隔符）：才允许硬切
+            // 纯长 token（无任何分隔符）同样按宽度折
             var b = (List<string>)method.Invoke(null, ["a".PadRight(300, 'x'), font, maxW])!;
             Assert.True(b.Count > 1);
             Assert.All(b, line => Assert.Contains("x", line));
         }
 
-        /// <summary>长路径里分隔符密集（C:\ 这种）时，断点太靠前就不再折：一行不该只剩两三个字符。</summary>
+        /// <summary>文本自带的换行符（\r\n、\r、\n 及 Unicode 软换行 U+2028/U+2029/U+0085）仍按换行处理，不被宽度折行规则吞掉。</summary>
         [Fact]
-        public void Wrap_LongPath_DoesNotBreakIntoTinyFragments()
+        public void Wrap_KeepsOriginalLineBreaks()
+        {
+            var method = typeof(ChatFlowControl).GetNestedType("ToolLinePanel", BindingFlags.NonPublic)!
+                .GetMethod("Wrap", BindingFlags.Static | BindingFlags.NonPublic)!;
+            var font = new Font("Consolas", 9F);
+            int maxW = 400;
+
+            var lf = (List<string>)method.Invoke(null, ["line1\nline2\nline3", font, maxW])!;
+            Assert.Equal(["line1", "line2", "line3"], lf);
+
+            var crlf = (List<string>)method.Invoke(null, ["a\r\nb\r\nc", font, maxW])!;
+            Assert.Equal(["a", "b", "c"], crlf);
+
+            var cr = (List<string>)method.Invoke(null, ["x\ry", font, maxW])!;
+            Assert.Equal(["x", "y"], cr);
+
+            var unicode = (List<string>)method.Invoke(null, ["p\u2028q\u2029r\u0085s\u000Bv\u000Cw", font, maxW])!;
+            Assert.Equal(["p", "q", "r", "s", "v", "w"], unicode);
+        }
+
+        /// <summary>长路径里分隔符密集（C:\ 这种）时也必须每行用满宽度，不允许 2~3 个字符的碎行。</summary>
+        [Fact]
+        public void Wrap_LongPath_FillsWidthWithoutTinyFragments()
         {
             var method = typeof(ChatFlowControl).GetNestedType("ToolLinePanel", BindingFlags.NonPublic)!
                 .GetMethod("Wrap", BindingFlags.Static | BindingFlags.NonPublic)!;
@@ -260,12 +292,11 @@ namespace ChatFlow.Tests
             var lines = (List<string>)method.Invoke(null, [path, font, maxW])!;
 
             Assert.True(lines.Count > 1, "路径超宽应折成多行");
-            // 除最后一行外，每行都用到了宽度（至少 maxW 的 40%），不允许 2~3 个字符的碎行
             for (int i = 0; i < lines.Count - 1; i++)
             {
                 int w = TextRenderer.MeasureText(lines[i], font).Width;
-                Assert.True(w > maxW * 4 / 10,
-                    $"第 {i + 1} 行只有 {lines[i].Length} 字符（宽 {w}px），是碎行：{lines[i]}");
+                Assert.True(w > maxW * 8 / 10,
+                    $"第 {i + 1} 行只有 {lines[i].Length} 字符（宽 {w}px），未吃满宽度：{lines[i]}");
             }
         }
     }

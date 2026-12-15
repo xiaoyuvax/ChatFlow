@@ -4,7 +4,7 @@ namespace ChatFlow
 {
     /// <summary>
     /// 点击工具行左侧 gutter 图标后弹出的浮层：显示该行的完整调用文本（自动换行，不截断、不出滚动条）。
-    /// 宽度按内容自适应、封顶为 ChatFlow 控件宽度的 2/3；高度随行数增长，超过屏幕工作区才截断并标出剩余行数。
+    /// 宽度按内容自适应、封顶为 ChatFlow 控件宽度的 80%；高度随行数增长，超过屏幕工作区才截断并标出剩余行数。
     /// 用 ToolStripDropDown 承载，点外面/Esc 自动收起。
     /// </summary>
     public partial class ChatFlowControl
@@ -18,7 +18,7 @@ namespace ChatFlow
             HideJumpMenu();
             HideToolPopup();
 
-            int maxW = Math.Max(1, ClientSize.Width * 2 / 3);
+            int maxW = Math.Max(1, ClientSize.Width * 4 / 5);
             var panel = new ToolLinePanel { Owner = this, BackColor = PopupBackColor };
             panel.SetText(text, maxW, chatFont);
 
@@ -60,7 +60,7 @@ namespace ChatFlow
 
         /// <summary>
         /// 浮层里真正画文字的面板：按可用宽度手动折行，圆角底 + 细边框，跟随主题配色。
-        /// 不用滚动条：宽度封顶 2/3，高度跟着行数走；只有超过屏幕工作区才截断并标出剩余行数。
+        /// 不用滚动条：宽度封顶 80%，高度跟着行数走；只有超过屏幕工作区才截断并标出剩余行数。
         /// </summary>
         private sealed class ToolLinePanel : Control
         {
@@ -141,17 +141,19 @@ namespace ChatFlow
             }
 
             /// <summary>
-            /// 断行优先挑「好位置」：空格、逗号、等号、分号、&amp;、|、括号、斜杠这类分隔符之后。
-            /// 长 token（路径、URL）无处可断才硬切，避免一屏里到处是断在半截参数的行。
+            /// 只按显示宽度折行：每行贪心吃满可用宽度（二分出最多能放下的字符数），
+            /// 不因空格、逗号、斜杠等特殊字符提前断行；原文本里的换行符
+            /// （\r\n / \r / \n / U+0085 / U+2028 / U+2029 / VT / FF）仍按换行处理。
             /// </summary>
-            private static readonly char[] BreakAfter =
-                [' ', ',', '=', ';', '&', '|', '(', ')', '[', ']', '{', '}', '/', '\\', ':', '"'];
-
             private static List<string> Wrap(string value, Font f, int maxW)
             {
                 var result = new List<string>();
                 var size = new Size(maxW, int.MaxValue);
-                foreach (string raw in value.Replace("\r\n", "\n").Split('\n'))
+                foreach (string raw in value.Replace("\r\n", "\n")
+                    .Replace('\r', '\n').Replace('\u0085', '\n')
+                    .Replace('\u2028', '\n').Replace('\u2029', '\n')
+                    .Replace('\u000B', '\n').Replace('\u000C', '\n')
+                    .Split('\n'))
                 {
                     // 制表符按 4 空格铺开：TextRenderer 单行测量会把 Tab 当空白，折行判断就失真
                     string line = raw.Replace("\t", "    ").TrimEnd();
@@ -161,16 +163,12 @@ namespace ChatFlow
                     {
                         int fit = FittingLength(line, start, f, size, maxW);
                         if (fit <= 0) fit = 1;
-                        int end = start + fit;
-                        // 找 fit 内最后一个「可断字符」，从那里断开（断点后紧跟的空白留给下一行开头裁剪）
-                        int cut = end - 1;
-                        while (cut > start && !BreakAfter.Contains(line[cut - 1])) cut--;
-                        // 断点太靠前会产出「C:」这类两三个字符的碎行（路径里的 : \ / " 都是可断字符，
-                        // 长路径 fit 很大时断点会一路退回开头）；断点不足本行一半宽度就放弃，
-                        // 直接按宽度硬切，每行尽量用满可用宽度（折行只由宽度限制触发）。
-                        int realEnd = cut > start && cut < end && cut - start >= (end - start) / 2 ? cut : end;
-                        result.Add(line.Substring(start, realEnd - start));
-                        start = realEnd;
+                        // 不把代理对切成两半（emoji 等占两个 char；单字符就超宽时整对保留）
+                        if (start + fit < line.Length && char.IsHighSurrogate(line[start + fit - 1])
+                            && char.IsLowSurrogate(line[start + fit]))
+                            fit = fit > 1 ? fit - 1 : fit + 1;
+                        result.Add(line.Substring(start, fit));
+                        start += fit;
                     }
                 }
                 return result;
