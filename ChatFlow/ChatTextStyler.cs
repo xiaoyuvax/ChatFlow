@@ -205,8 +205,9 @@ namespace ChatFlow
         /// <summary>文本中的一个可点击链接（绝对字符区间 + 目标文本）。</summary>
         public readonly record struct ChatLink(int Start, int Length, ChatLinkKind Kind, string Target);
 
-        /// <summary>收集文本中可点击的链接：URL + 本地文件路径（图像单独一类，其余交给宿主的文件预览）。</summary>
-        public static List<ChatLink> CollectLinks(string text)
+        /// <summary>收集文本中可点击的链接：URL + 本地文件路径（图像单独一类，其余交给宿主的文件预览）。
+        /// <paramref name="resolveMention"/> 把 <c>@标题</c> 解析成会话 id（查不到返回 null）：只有宿主知道会话标题。</summary>
+        public static List<ChatLink> CollectLinks(string text, Func<string, string> resolveMention = null)
         {
             var links = new List<ChatLink>();
             if (string.IsNullOrEmpty(text)) return links;
@@ -215,7 +216,7 @@ namespace ChatFlow
             for (int i = 0; i < s.Length; i++)
                 if (s[i] == '\n') lineStarts.Add(i + 1);
             // 识别规则只有一份：FCTB 的 MarkdownLinkScanner。这里只把行内偏移换成绝对偏移并区分图像文件
-            foreach (var link in MarkdownLinkScanner.Collect(s))
+            foreach (var link in MarkdownLinkScanner.Collect(s, resolveMention))
             {
                 if (link.Line >= lineStarts.Count) continue;
                 var kind = link.Kind switch

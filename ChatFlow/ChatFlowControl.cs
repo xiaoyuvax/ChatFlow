@@ -126,6 +126,11 @@ namespace ChatFlow
         [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
         public Func<string, string> FindingTip { get; set; }
 
+        /// <summary>宿主注入：把 <c>@会话标题</c> 解析成会话 id，聊天正文里的 @标题 才是可点链接；
+        /// 查不到（邮箱、不存在的会话）就不渲染成链接。会话标题只有宿主知道。</summary>
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        public Func<string, string> SessionMention { get; set; }
+
         /// <summary>右键菜单切换「选择」模式后触发（宿主据此同步工具栏开关）。</summary>
         public event EventHandler SelectionModeChanged;
 

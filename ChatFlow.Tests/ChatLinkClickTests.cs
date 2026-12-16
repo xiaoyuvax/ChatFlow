@@ -244,6 +244,74 @@ namespace ChatFlow.Tests
         }
 
         [StaFact]
+        public void Row_LeftClickOnMention_RaisesSessionLinkClicked()
+        {
+            using var ownerFlow = new ChatFlowControl
+            {
+                SessionMention = t => t == "修复登录跳转" ? "A-1a2b3c4d" : null,
+            };
+            using var row = new ChatMessageRow(ownerFlow);
+            var host = new Form { Size = new Size(900, 400) };
+            host.Controls.Add(row);
+            host.Show();
+            try
+            {
+                var turn = new ChatTurn
+                {
+                    User = new ChatMessage("user", "谁在做"),
+                    Assistant = new ChatMessage("assistant", "见 @修复登录跳转 的会话"),
+                };
+                row.Bind(new ChatFlowItem(turn, ChatFlowItemKind.Assistant), new Font("Consolas", 9.75F), 800);
+                var box = GetField<RowTextBox>(row, "txt");
+
+                (string kind, string target) fired = default;
+                row.LinkClicked += (_, kind, target) => fired = (kind.ToString(), target);
+
+                int at = box.Text.IndexOf("修复登录跳转", StringComparison.Ordinal) + 3;
+                Assert.True(at >= 3, $"正文里找不到提及：{box.Text}");
+                ClickAt(box, box.PositionToPoint(at));
+
+                Assert.Equal("Session", fired.kind);
+                Assert.Equal("A-1a2b3c4d", fired.target);
+            }
+            finally
+            {
+                host.Hide();
+                host.Dispose();
+            }
+        }
+
+        [StaFact]
+        public void MarkdownBox_ClickOnMention_RaisesLinkClicked()
+        {
+            using var md = new MarkdownRowTextBox
+            {
+                SessionMention = t => t == "修复登录跳转" ? "A-1a2b3c4d" : null,
+            };
+            var host = new Form { Size = new Size(900, 400) };
+            host.Controls.Add(md);
+            host.Show();
+            try
+            {
+                md.SetMarkdown("见 @修复登录跳转 的会话\n\n- 补充一行长度\n- 确保走 markdown 渲染分支");
+                (string kind, string target) fired = default;
+                md.LinkClicked += (kind, target) => fired = (kind.ToString(), target);
+
+                int at = md.Text.IndexOf("修复登录跳转", StringComparison.Ordinal);
+                Assert.True(at >= 0, $"Markdown 渲染后的纯文本里找不到提及：{md.Text}");
+                ClickAt(md, md.GetPositionFromCharIndex(at + 3));
+
+                Assert.Equal("Session", fired.kind);
+                Assert.Equal("A-1a2b3c4d", fired.target);
+            }
+            finally
+            {
+                host.Hide();
+                host.Dispose();
+            }
+        }
+
+        [StaFact]
         public void MarkdownBox_ClickOnSessionId_RaisesLinkClicked()
         {
             using var md = new MarkdownRowTextBox();

@@ -9,7 +9,7 @@
     <LangVersion>13</LangVersion>
     <RootNamespace>ChatFlow</RootNamespace>
     <AssemblyName>ChatFlow</AssemblyName>
-    <Version>0.1.91</Version>
+    <Version>0.1.92</Version>
     <NoWarn>WFO1000</NoWarn>
     <Authors>Xiaoyuvax</Authors>
     <Description>WinForms virtualized chat / streaming view: only the rows near the viewport are instantiated and off-screen rows are pooled, so long conversations and high-frequency token streaming stay smooth. Markdown rendering, thinking and tool-call trace, clickable links, turn-level selection, theme seam.</Description>
@@ -30,7 +30,7 @@
        检出不在就退回 NuGet 包。包号由 OpenLoop 迭代时按 nuget.org 上 >= 参考版本的最新版注入
        （-p:OpenLoopPkg_VaxFCTB=...，最新版编不过会退回参考版本）；单独构建时用下面这个参考版本。 -->
   <PropertyGroup>
-    <OpenLoopPkg_VaxFCTB Condition="'$(OpenLoopPkg_VaxFCTB)' == ''">2.19.0.233</OpenLoopPkg_VaxFCTB>
+    <OpenLoopPkg_VaxFCTB Condition="'$(OpenLoopPkg_VaxFCTB)' == ''">2.19.11</OpenLoopPkg_VaxFCTB>
   </PropertyGroup>
 
   <ItemGroup Condition="Exists('$(MSBuildThisFileDirectory)..\..\FastColoredTextBox\FastColoredTextBox\FastColoredTextBox.csproj')">

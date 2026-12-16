@@ -543,6 +543,34 @@ namespace ChatFlow.Tests
         }
 
         [Fact]
+        public void CollectLinks_MentionOfSessionTitle_IsSessionLink()
+        {
+            var links = ChatTextStyler.CollectLinks("见 @修复登录跳转 的会话，再问 @修复登录",
+                t => t == "修复登录跳转" ? "A-1a2b3c4d" : t == "修复登录" ? "I-deadbeef" : null);
+            Assert.Equal(2, links.Count);
+            Assert.All(links, l => Assert.Equal(ChatTextStyler.ChatLinkKind.Session, l.Kind));
+            Assert.Equal("A-1a2b3c4d", links[0].Target);   // 最长命中优先
+            Assert.Equal("修复登录跳转".Length + 1, links[0].Length);
+            Assert.Equal("I-deadbeef", links[1].Target);
+        }
+
+        [Fact]
+        public void CollectLinks_UnresolvedMentionOrEmail_IsNotLink()
+        {
+            // 邮箱里的 @ 不算提及：即使解析器碰巧认得 "@" 后的文字；认不出的标题也不算
+            var links = ChatTextStyler.CollectLinks("写信给 me@修复登录.com，并问 @不存在的会话",
+                t => t == "修复登录.com" ? "A-1a2b3c4d" : null);
+            Assert.Empty(links);
+        }
+
+        [Fact]
+        public void CollectLinks_MentionInsideCodeFence_IsNotLink()
+        {
+            var links = ChatTextStyler.CollectLinks("```\n@修复登录\n```", t => "A-1a2b3c4d");
+            Assert.Empty(links);
+        }
+
+        [Fact]
         public void CollectLinks_ImagePath_IsImageFile_WithFullTarget()
         {
             var links = ChatTextStyler.CollectLinks("结果文件：J:/My God/[NEW]/x.png 已保存");

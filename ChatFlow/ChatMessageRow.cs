@@ -90,6 +90,12 @@ namespace ChatFlow
         /// <summary>表格标签的提示文案（只在标签矩形上弹）。</summary>
         private const string TableTagTip = "点击用 LoopApp 渲染表格";
 
+        /// <summary>@会话标题 → 会话 id：宿主注入（会话标题只有宿主知道），查不到返回 null。</summary>
+        private string ResolveMention(string title) => owner?.SessionMention?.Invoke(title);
+
+        /// <summary>@会话标题 的点击与 id 链接同一路：目标是会话 id，沿用 Session 种类的悬停与跳转。</summary>
+        private void AttachMentions(RowTextBox box) => box.MarkdownMentionResolver = ResolveMention;
+
         /// <summary>会话 id 链接悬停时查不到标题的兜底提示。</summary>
         private const string SessionLinkFallbackTip = "点击打开会话";
 
@@ -253,6 +259,7 @@ namespace ChatFlow
                 AllowProportionalFont = true, // 聊天区用比例字体（只读；Tab/列选择不可用）
             };
             txt.MouseWheelForwarded += (delta, ctrl) => owner.ForwardWheel(delta, ctrl);
+            AttachMentions(txt);
             txt.FoldingToggled += () => owner.RequestRelayout(this);
             txt.LinkClicked += (kind, target) => LinkClicked?.Invoke(Item, kind, target);
             // 点击回传被点的那一张表（不是整条正文）：一条正文里有多张表时，宿主的 ExtractFirstTable
@@ -299,6 +306,7 @@ namespace ChatFlow
                 AllowProportionalFont = true, // 思考区同正文：比例字体
             };
             txtThinking.MouseWheelForwarded += (delta, ctrl) => owner.ForwardWheel(delta, ctrl);
+            AttachMentions(txtThinking);
             txtThinking.FoldingToggled += () => owner.RequestRelayout(this);
             txtThinking.LinkClicked += (kind, target) => LinkClicked?.Invoke(Item, kind, target);
             txtThinking.ToolTagHovered += p => tableTip.Show(ToolTagIcon.Tip, txtThinking, txtThinking.PointToClient(p), 3000);
@@ -744,6 +752,7 @@ namespace ChatFlow
                 BackColor = owner.BackColor,
             };
             prose.MouseWheelForwarded += (delta, ctrl) => owner.ForwardWheel(delta, ctrl);
+            prose.SessionMention = ResolveMention;
             // 渲染完内容尺寸还会变（换行/图片），届时补一次重测：行高与滚动范围跟着走
             prose.ContentsResized += (_, _) => owner.RequestRelayoutDeferred(this);
             // markdown 散文块是独立控件，行级 LinkClicked 不会自己传上来（FCTB 分支靠 txt 的订阅）
@@ -1925,7 +1934,22 @@ namespace ChatFlow
 
         /// <summary>当前渲染文本中的可点击链接（按纯文本偏移，与 GetCharIndexFromPosition 同坐标系）。</summary>
         private List<ChatTextStyler.ChatLink> LinkSpans
-            => linkSpans ??= LooksLikeLink(Text) ? ChatTextStyler.CollectLinks(Text) : [];
+            => linkSpans ??= LooksLikeLink(Text) ? ChatTextStyler.CollectLinks(Text, SessionMention) : [];
+
+        /// <summary>@会话标题 → 会话 id（查不到返回 null）：会话标题只有宿主知道，换了解析器要重新扫链接。</summary>
+        public Func<string, string> SessionMention
+        {
+            get => sessionMention;
+            set
+            {
+                if (ReferenceEquals(sessionMention, value)) return;
+                sessionMention = value;
+                linkSpans = null;
+                linkStyleDirty = true;
+            }
+        }
+
+        private Func<string, string> sessionMention;
 
         /// <summary>文本里有没有链接形状的粗判据：CollectLinks 要物化全文再逐行扫描，
         /// 没有链接的正文（绝大多数）直接跳过。</summary>
