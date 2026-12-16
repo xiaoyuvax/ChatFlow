@@ -102,6 +102,9 @@ namespace ChatFlow
         /// <summary>点击 markdown 表格首行左侧 gutter 的标签：宿主据此对该表格生成 LoopApp 展示。</summary>
         public event EventHandler<ChatTableAppClickedEventArgs> TableAppClicked;
 
+        /// <summary>真实任务评测（§6.3）：点击轮次 gutter 的马形图标后触发；宿主按轮次打开浮窗。</summary>
+        public event EventHandler<ChatEvalTagClickedEventArgs> EvalTagClicked;
+
         /// <summary>请求撤回一个问答对（宿主负责删除回话并撤销文件修改）。</summary>
         public event EventHandler<ChatFlowActionEventArgs> UndoRequested;
 
@@ -114,6 +117,10 @@ namespace ChatFlow
         /// <summary>右键「操作」子菜单的候选动作（作用于已勾选的对话）；为空则不显示该子菜单。</summary>
         [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
         public IReadOnlyList<ChatSelectionAction> SelectionActions { get; set; } = [];
+
+        /// <summary>宿主注入：按会话 id（A-xxxxxxxx / I-xxxxxxxx）查会话标题，供会话 id 链接悬停提示用；查不到返回 null/空。</summary>
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        public Func<string, string> SessionTitle { get; set; }
 
         /// <summary>右键菜单切换「选择」模式后触发（宿主据此同步工具栏开关）。</summary>
         public event EventHandler SelectionModeChanged;
@@ -1827,6 +1834,7 @@ namespace ChatFlow
                         row.LinkClicked += Row_LinkClicked;
             row.TableAppClicked += Row_TableAppClicked;
             row.ToolRowClicked += Row_ToolRowClicked;
+            row.EvalTagClicked += Row_EvalTagClicked;
                         row.ShowSelection = showSelection;
                         if (measured != cached)
                         {
@@ -1963,6 +1971,7 @@ namespace ChatFlow
             row.LinkClicked -= Row_LinkClicked;
             row.TableAppClicked -= Row_TableAppClicked;
             row.ToolRowClicked -= Row_ToolRowClicked;
+            row.EvalTagClicked -= Row_EvalTagClicked;
             row.Item = null;
             row.Visible = false;
             rowPool.Add(row);
@@ -1976,6 +1985,9 @@ namespace ChatFlow
 
         private void Row_ToolRowClicked(ChatFlowItem item, string text, Point screenAt)
             => ShowToolPopup(text, screenAt);
+
+        private void Row_EvalTagClicked(ChatFlowItem item)
+            => EvalTagClicked?.Invoke(this, new ChatEvalTagClickedEventArgs(item));
 
         private void Row_ThinkingToggled(ChatFlowItem item)
         {
@@ -2819,6 +2831,14 @@ public sealed class ChatLinkClickedEventArgs : EventArgs
 
         /// <summary>被点击的那张表的 markdown 原文（一条正文里有多张表时只回传被点的那张）。</summary>
         public string Text { get; }
+    }
+
+    /// <summary>点击轮次 gutter 的马形图标（真实任务评测，§6.3）后触发；宿主按 Item.Turn 打开浮窗。</summary>
+    public sealed class ChatEvalTagClickedEventArgs : EventArgs
+    {
+        public ChatEvalTagClickedEventArgs(ChatFlowItem item) => Item = item;
+
+        public ChatFlowItem Item { get; }
     }
 
     /// <summary>一条可显示的聊天消息（回话的一半：用户或助手）。</summary>

@@ -17,6 +17,41 @@ namespace ChatFlow.Tests
         private const string BodyText = "看图 J:/MY GOD/铁蛋.png 与页面 https://example.com/doc 即可";
 
         [StaFact]
+        public void Row_LeftClickOnSessionId_RaisesLinkClicked()
+        {
+            using var ownerFlow = new ChatFlowControl();
+            using var row = new ChatMessageRow(ownerFlow);
+            var host = new Form { Size = new Size(900, 400) };
+            host.Controls.Add(row);
+            host.Show();
+            try
+            {
+                var turn = new ChatTurn
+                {
+                    User = new ChatMessage("user", "结果"),
+                    Assistant = new ChatMessage("assistant", "已交给 I-1a2b3c4d 处理"),
+                };
+                row.Bind(new ChatFlowItem(turn, ChatFlowItemKind.Assistant), new Font("Consolas", 9.75F), 800);
+                var box = GetField<RowTextBox>(row, "txt");
+
+                (string kind, string target) fired = default;
+                row.LinkClicked += (_, kind, target) => fired = (kind.ToString(), target);
+
+                int at = box.Text.IndexOf("I-1a2b3c4d", StringComparison.Ordinal) + 3;
+                Assert.True(at >= 3, $"正文里找不到会话 id：{box.Text}");
+                ClickAt(box, box.PositionToPoint(at));
+
+                Assert.Equal("Session", fired.kind);
+                Assert.Equal("I-1a2b3c4d", fired.target);
+            }
+            finally
+            {
+                host.Hide();
+                host.Dispose();
+            }
+        }
+
+        [StaFact]
         public void Row_LeftClickOnImagePath_RaisesLinkClicked()
         {
             using var ownerFlow = new ChatFlowControl();

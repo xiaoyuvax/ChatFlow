@@ -90,6 +90,18 @@ namespace ChatFlow
         /// <summary>表格标签的提示文案（只在标签矩形上弹）。</summary>
         private const string TableTagTip = "点击用 LoopApp 渲染表格";
 
+        /// <summary>会话 id 链接悬停时查不到标题的兜底提示。</summary>
+        private const string SessionLinkFallbackTip = "点击打开会话";
+
+        /// <summary>会话 id 链接悬停：宿主按 id 查标题并显示在浮层里（查不到只显示兜底文案）。</summary>
+        private void ShowSessionLinkTip(Control source, ChatTextStyler.ChatLinkKind kind, string target, Point screen)
+        {
+            if (kind != ChatTextStyler.ChatLinkKind.Session) return;
+            string title = owner.SessionTitle?.Invoke(target);
+            tableTip.Show(string.IsNullOrWhiteSpace(title) ? SessionLinkFallbackTip : title,
+                source, source.PointToClient(screen), 3000);
+        }
+
         /// <summary>思考区展开状态切换（由折叠头点击触发）。</summary>
         public event Action<ChatFlowItem> ThinkingToggled;
 
@@ -101,6 +113,9 @@ namespace ChatFlow
 
         /// <summary>点击 markdown 表格首行左侧 gutter 的「表格」标签后触发；宿主据此生成 LoopApp 展示该表格。</summary>
         public event Action<ChatFlowItem, string> TableAppClicked;
+
+        /// <summary>点击本轮 gutter 马形图标（真实任务评测，§6.3）后触发。</summary>
+        public event Action<ChatFlowItem> EvalTagClicked;
 
         /// <summary>点击工具行左侧 gutter 图标后触发；宿主在浮动框里展示该行完整内容（屏幕坐标用于定位）。</summary>
         public event Action<ChatFlowItem, string, Point> ToolRowClicked;
@@ -240,6 +255,9 @@ namespace ChatFlow
             txt.ToolTagHovered += p => tableTip.Show(ToolTagIcon.Tip, txt, txt.PointToClient(p), 3000);
             txt.ToolTagLeft += () => tableTip.Hide(txt);
             txt.ToolTagClicked += (line, at) => ToolRowClicked?.Invoke(Item, DetailOfItem(line), at);
+            txt.EvalTagClicked += () => EvalTagClicked?.Invoke(Item);
+            txt.LinkHovered += (kind, target, at) => ShowSessionLinkTip(txt, kind, target, at);
+            txt.LinkLeft += () => tableTip.Hide(txt);
 
             lblThinking = new Label
             {
@@ -277,6 +295,8 @@ namespace ChatFlow
             txtThinking.ToolTagHovered += p => tableTip.Show(ToolTagIcon.Tip, txtThinking, txtThinking.PointToClient(p), 3000);
             txtThinking.ToolTagLeft += () => tableTip.Hide(txtThinking);
             txtThinking.ToolTagClicked += (line, at) => ToolRowClicked?.Invoke(Item, DetailOfItem(line), at);
+            txtThinking.LinkHovered += (kind, target, at) => ShowSessionLinkTip(txtThinking, kind, target, at);
+            txtThinking.LinkLeft += () => tableTip.Hide(txtThinking);
 
             txt.ContextMenuRequested += p => owner.ShowChatMenu(Item, p);
             txtThinking.ContextMenuRequested += p => owner.ShowChatMenu(Item, p);
@@ -438,6 +458,7 @@ namespace ChatFlow
                     _bodyRendered = body;
                 }
                 if (tablesChanged) txt.SetTableTags(_tables.Select(t => (t.StartLine, t.Text)).ToList());
+                txt.SetEvalTag(item.Turn?.EvalEligible == true);
                 // 工具行 gutter 图标：按当前显示文本逐行识别（流式也在变，每次 bodyChanged 都重算）。
                 if (bodyChanged)
                 {
@@ -718,6 +739,8 @@ namespace ChatFlow
             prose.ContentsResized += (_, _) => owner.RequestRelayoutDeferred(this);
             // markdown 散文块是独立控件，行级 LinkClicked 不会自己传上来（FCTB 分支靠 txt 的订阅）
             prose.LinkClicked += (kind, target) => LinkClicked?.Invoke(Item, kind, target);
+            prose.LinkHovered += (kind, target, at) => ShowSessionLinkTip(prose, kind, target, at);
+            prose.LinkLeft += () => tableTip.Hide(prose);
             prose.MouseUp += (_, e) =>
             {
                 if (e.Button == MouseButtons.Right)
@@ -1373,6 +1396,36 @@ namespace ChatFlow
 #endif
     }
 
+    /// <summary>真实任务评测的马形 gutter 图标（§6.3）：只画线条、透明底，与表格/工具图标同一风格。</summary>
+    internal static class EvalTagIcon
+    {
+        internal const string Tip = "点击用真实任务评测这个候选（马形）";
+
+        internal static void Draw(Graphics g, Rectangle r)
+        {
+            if (r.Width < 8 || r.Height < 8) return;
+            bool dark = ChatTheme.Current != null && ChatTheme.Current.Back.GetBrightness() < 0.5f;
+            var ink = dark ? Color.FromArgb(0xC9, 0xA4, 0x6E) : Color.FromArgb(0x8A, 0x62, 0x3A);
+            var old = g.SmoothingMode;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            int w = Math.Max(1, r.Height / 9);
+            using var pen = new Pen(ink, w);
+            // 简笔马：鬃毛背线 + 头颈 + 躯干 + 前腿
+            var pts = new PointF[]
+            {
+                new(r.X + r.Width * 0.18f, r.Y + r.Height * 0.30f),
+                new(r.X + r.Width * 0.42f, r.Y + r.Height * 0.16f),
+                new(r.X + r.Width * 0.56f, r.Y + r.Height * 0.20f),
+                new(r.X + r.Width * 0.74f, r.Y + r.Height * 0.46f),
+                new(r.X + r.Width * 0.68f, r.Y + r.Height * 0.84f)
+            };
+            g.DrawLines(pen, pts);
+            g.DrawLine(pen, r.X + r.Width * 0.74f, r.Y + r.Height * 0.46f, r.X + r.Width * 0.92f, r.Y + r.Height * 0.62f);
+            g.DrawLine(pen, r.X + r.Width * 0.42f, r.Y + r.Height * 0.16f, r.X + r.Width * 0.36f, r.Y + r.Height * 0.06f);
+            g.SmoothingMode = old;
+        }
+    }
+
     /// <summary>表格标签的图标：左侧边条（gutter）里的小表格，点击后宿主用 LoopApp 渲染该表。
     /// 与工具行图标一样用透明背景、只画线条：gutter 里不该出现成片的实色块。</summary>
     internal static class TableTagIcon
@@ -1524,6 +1577,28 @@ namespace ChatFlow
         /// <summary>点击表格标签（左侧 gutter 里画的小标签）后触发；参数是该标签对应的表格 markdown 原文。</summary>
         public event Action<string> TableTagClicked;
 
+        /// <summary>真实任务评测（§6.3）：本轮合格时 gutter 显示马形图标，点击后宿主打开浮窗。</summary>
+        public event Action EvalTagClicked;
+
+        private bool evalTag;
+
+        /// <summary>把马形图标挂到本行（左上角 gutter）。</summary>
+        public void SetEvalTag(bool on)
+        {
+            if (evalTag == on) return;
+            evalTag = on;
+            Invalidate();
+        }
+
+        internal Rectangle EvalTagBounds()
+        {
+            if (!evalTag || LinesCount == 0) return Rectangle.Empty;
+            int area = ChatMessageRow.TableTagArea(LeftIndent);
+            int size = Math.Min(ChatMessageRow.DipStatic(ChatMessageRow.TableTagSize, DeviceDpi), Math.Min(area, CharHeight));
+            if (size < 6) return Rectangle.Empty;
+            return new Rectangle(Math.Max(1, (area - size) / 2), 2, size, size);
+        }
+
         /// <summary>挂了表格标签的位置：行号 + 该行的表格原文（一张表一个，都挂在表头行）。</summary>
         private (int Line, string Table)[] tableTags = [];
 
@@ -1623,6 +1698,12 @@ namespace ChatFlow
         /// <summary>鼠标离开工具行图标时触发。</summary>
         public event Action ToolTagLeft;
 
+        /// <summary>鼠标悬停在会话 id 链接上时触发（Kind=Session，参数：目标 id、屏幕坐标）；宿主据此显示标题提示。</summary>
+        public event Action<ChatTextStyler.ChatLinkKind, string, Point> LinkHovered;
+
+        /// <summary>鼠标离开会话 id 链接时触发。</summary>
+        public event Action LinkLeft;
+
         /// <summary>true：滚轮滚动本控件自身（内容封顶时用）；false：转发给聊天容器。</summary>
         public bool ScrollSelf { get; set; }
 
@@ -1635,10 +1716,13 @@ namespace ChatFlow
 
         /// <summary>FCTB 的链接种类 → 聊天层的种类（图像文件单独一类，宿主据此预览而不是当文本打开）。</summary>
         private static ChatTextStyler.ChatLinkKind KindOf(MarkdownLink link)
-            => link.Kind == MarkdownLinkKind.Url
-                ? ChatTextStyler.ChatLinkKind.Url
-                : ChatMedia.IsImage(link.Target) ? ChatTextStyler.ChatLinkKind.ImageFile
-                : ChatTextStyler.ChatLinkKind.File;
+            => link.Kind switch
+            {
+                MarkdownLinkKind.Url => ChatTextStyler.ChatLinkKind.Url,
+                MarkdownLinkKind.Session => ChatTextStyler.ChatLinkKind.Session,
+                _ => ChatMedia.IsImage(link.Target) ? ChatTextStyler.ChatLinkKind.ImageFile
+                    : ChatTextStyler.ChatLinkKind.File,
+            };
 
         protected override void OnMouseWheel(MouseEventArgs e)
         {
@@ -1654,6 +1738,11 @@ namespace ChatFlow
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e); // FCTB 在这里处理折叠标记的展开/收起与链接点击
+            if (e.Button == MouseButtons.Left && EvalTagBounds() is { IsEmpty: false } er && er.Contains(e.Location))
+            {
+                EvalTagClicked?.Invoke();
+                return;
+            }
             if (e.Button == MouseButtons.Left && ToolTagAt(e.Location) is var toolLine && toolLine >= 0)
             {
                 string text = this[toolLine].Text;
@@ -1675,7 +1764,7 @@ namespace ChatFlow
             // 提示只挂在标签矩形上：gutter 其余位置与正文都不出提示
             bool onTool = ToolTagAt(e.Location) >= 0;
             bool onTable = !onTool && TableTagAt(e.Location) != null;
-            if (onTool == toolHover && onTable == tagHover) return;
+            if (onTool == toolHover && onTable == tagHover) { UpdateSessionLinkHover(e.Location); return; }
             if (tagHover && !onTable) TableTagLeft?.Invoke();
             if (toolHover && !onTool) ToolTagLeft?.Invoke();
             tagHover = onTable;
@@ -1683,6 +1772,30 @@ namespace ChatFlow
             Cursor = onTable || onTool ? Cursors.Hand : Cursors.IBeam;
             if (onTable) TableTagHovered?.Invoke(PointToScreen(e.Location));
             else if (onTool) ToolTagHovered?.Invoke(PointToScreen(e.Location));
+            UpdateSessionLinkHover(e.Location);
+        }
+
+        private MarkdownLink? sessionHoverLink;
+
+        /// <summary>悬停在会话 id 链接上时通知宿主显示标题提示；移开时通知收起。</summary>
+        private void UpdateSessionLinkHover(Point at)
+        {
+            if (!MarkdownLinksEnabled) return;
+            MarkdownLink? hit = null;
+            foreach (var link in MarkdownLinks)
+                if (link.Kind == MarkdownLinkKind.Session)
+                {
+                    var place = PointToPlace(at);
+                    if (place.iLine == link.Line && place.iChar >= link.Start && place.iChar < link.Start + link.Length)
+                    {
+                        hit = link;
+                        break;
+                    }
+                }
+            if (Nullable.Equals(hit, sessionHoverLink)) return;
+            sessionHoverLink = hit;
+            if (hit != null) LinkHovered?.Invoke(ChatTextStyler.ChatLinkKind.Session, hit.Value.Target, PointToScreen(at));
+            else LinkLeft?.Invoke();
         }
 
         protected override void OnMouseLeave(EventArgs e)
@@ -1690,6 +1803,7 @@ namespace ChatFlow
             base.OnMouseLeave(e);
             if (tagHover) { tagHover = false; TableTagLeft?.Invoke(); }
             if (toolHover) { toolHover = false; ToolTagLeft?.Invoke(); }
+            if (sessionHoverLink != null) { sessionHoverLink = null; LinkLeft?.Invoke(); }
         }
 
         private bool tagHover;
@@ -1698,6 +1812,12 @@ namespace ChatFlow
         protected override void OnPaintLine(PaintLineEventArgs e)
         {
             base.OnPaintLine(e);
+            // 马形 eval 图标优先（仅首行）
+            if (e.LineIndex == 0 && EvalTagBounds() is { IsEmpty: false } ev)
+            {
+                EvalTagIcon.Draw(e.Graphics, ev);
+                return;
+            }
             // 表头行/工具行的左侧 gutter 画一个小标签：表头点开表格，工具行点开完整内容浮层。
             // 画在 OnPaintLine（每行回调，行 y 坐标现成），命中走对应 *TagAt 的同一矩形。
             if (ToolTagBounds(e.LineIndex) is not { IsEmpty: false } tr)
@@ -1773,6 +1893,14 @@ namespace ChatFlow
             TextChanged += (_, _) => { linkSpans = null; linkStyleDirty = true; };
         }
 
+        /// <summary>鼠标悬停在会话 id 链接上时触发（参数：Kind=Session、目标 id、屏幕坐标）。</summary>
+        public event Action<ChatTextStyler.ChatLinkKind, string, Point> LinkHovered;
+
+        /// <summary>鼠标离开会话 id 链接时触发。</summary>
+        public event Action LinkLeft;
+
+        private string sessionHoverTarget;
+
         protected override void OnPaint(PaintEventArgs e)
         {
             if (linkStyleDirty)
@@ -1802,17 +1930,23 @@ namespace ChatFlow
             var links = LinkSpans;
             if (links.Count == 0) return;
             Color accent = ChatTheme.Current != null ? ChatTheme.Current.Accent : Color.FromArgb(0x00, 0x66, 0xCC);
+            Color sessionAccent = ChatTheme.Current != null
+                ? Color.FromArgb(0xD3, 0xAD, 0xF7)
+                : Color.FromArgb(0x72, 0x2E, 0xD1);
             linkFont ??= new Font(Font, Font.Style | FontStyle.Underline);
+            sessionLinkFont ??= new Font(Font, Font.Style | FontStyle.Underline | FontStyle.Bold);
             int selStart = SelectionStart, selLength = SelectionLength;
             foreach (var link in links)
             {
                 if (link.Start < 0 || link.Start + link.Length > TextLength) continue;
                 Select(link.Start, link.Length);
-                SelectionColor = accent;
-                SelectionFont = linkFont;
+                SelectionColor = link.Kind == ChatTextStyler.ChatLinkKind.Session ? sessionAccent : accent;
+                SelectionFont = link.Kind == ChatTextStyler.ChatLinkKind.Session ? sessionLinkFont : linkFont;
             }
             Select(selStart, selLength);
         }
+
+        private Font sessionLinkFont;
 
         /// <summary>CDS.Markdown 把行内代码/缩进代码的底写死成浅灰 (240,240,240)，深色主题下是一块
         /// 刺眼的浅色底。渲染完把 RTF 颜色表里这一项换成与主题一致的代码底色（浅色主题不用换）。</summary>
@@ -1823,6 +1957,8 @@ namespace ChatFlow
         {
             linkFont?.Dispose();
             linkFont = null;
+            sessionLinkFont?.Dispose();
+            sessionLinkFont = null;
             base.OnFontChanged(e);
             // 字体换了链接字体要重建并重新上色（原先只清字体，链接停在旧样式）
             linkStyleDirty = true;
@@ -1837,9 +1973,21 @@ namespace ChatFlow
             int charIndex = GetCharIndexFromPosition(e.Location);
             if (charIndex == lastMouseChar) return;
             lastMouseChar = charIndex;
-            bool overLink = ChatTextStyler.LinkAt(LinkSpans, charIndex) != null;
+            var link = ChatTextStyler.LinkAt(LinkSpans, charIndex);
+            bool overLink = link != null;
             if ((Cursor == Cursors.Hand) != overLink)
                 Cursor = overLink ? Cursors.Hand : plainCursor;
+            string session = link?.Kind == ChatTextStyler.ChatLinkKind.Session ? link.Value.Target : null;
+            if (session == sessionHoverTarget) return;
+            sessionHoverTarget = session;
+            if (session != null) LinkHovered?.Invoke(ChatTextStyler.ChatLinkKind.Session, session, PointToScreen(e.Location));
+            else LinkLeft?.Invoke();
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (sessionHoverTarget != null) { sessionHoverTarget = null; LinkLeft?.Invoke(); }
         }
 
         protected override void OnMouseDown(MouseEventArgs e)

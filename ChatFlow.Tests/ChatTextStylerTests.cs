@@ -509,6 +509,24 @@ namespace ChatFlow.Tests
         // ============ 可点击链接（URL / 图像文件路径） ============
 
         [Fact]
+        public void CollectLinks_SessionId_IsSessionLink()
+        {
+            var links = ChatTextStyler.CollectLinks("已投递给 I-1a2b3c4d，来源 A-deadbeef；顺手看看 I-1a2b3c4de 不是 id");
+            Assert.Equal(2, links.Count);
+            Assert.Equal(ChatTextStyler.ChatLinkKind.Session, links[0].Kind);
+            Assert.Equal("I-1a2b3c4d", links[0].Target);
+            Assert.Equal(ChatTextStyler.ChatLinkKind.Session, links[1].Kind);
+            Assert.Equal("A-deadbeef", links[1].Target);
+        }
+
+        [Fact]
+        public void CollectLinks_SessionId_InsideCodeFence_IsNotLink()
+        {
+            var links = ChatTextStyler.CollectLinks("```\nI-1a2b3c4d\n```");
+            Assert.Empty(links);
+        }
+
+        [Fact]
         public void CollectLinks_ImagePath_IsImageFile_WithFullTarget()
         {
             var links = ChatTextStyler.CollectLinks("结果文件：J:/My God/[NEW]/x.png 已保存");

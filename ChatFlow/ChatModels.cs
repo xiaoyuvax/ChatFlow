@@ -142,6 +142,15 @@ namespace ChatFlow
         [JsonIgnore]
         public List<ChatNote> Notes { get; set; } = [];
 
+        /// <summary>真实任务评测（docs/DESIGN-HARNESS-EVOLUTION.md §6.3）：本轮合格且有终点快照 → gutter 显示马形图标；
+        /// 按轮次实时算出，不进聊天历史。点击由宿主按 TurnIndex 打开浮窗。</summary>
+        [JsonIgnore]
+        public bool EvalEligible { get; set; }
+
+        /// <summary>本轮在会话轮次里的下标（0 起；-1 = 未知）。宿主按它定位 case 的 sourceTurn。</summary>
+        [JsonIgnore]
+        public int EvalTurnIndex { get; set; } = -1;
+
         /// <summary>轮内宿主消息各自的展示条目（按正文缓存）：重建后点开的提示不又收回去，滚动锚点也还认得。</summary>
         [JsonIgnore]
         internal Dictionary<string, ChatTurn> NoteViews { get; } = new();
