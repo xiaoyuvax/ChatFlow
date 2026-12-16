@@ -182,6 +182,95 @@ namespace ChatFlow.Tests
         /// 命中测试按纯文本偏移（GetCharIndexFromPosition）与 MarkdownLinks 对齐。
         /// </summary>
         [StaFact]
+        public void MarkdownBox_ClickOnFindingId_RaisesLinkClicked()
+        {
+            using var md = new MarkdownRowTextBox();
+            var host = new Form { Size = new Size(900, 400) };
+            host.Controls.Add(md);
+            host.Show();
+            try
+            {
+                md.SetMarkdown("已记录 F-1a2b3c4d，详情见下文：\n\n- 补充一行长度\n- 确保走 markdown 渲染分支");
+                (string kind, string target) fired = default;
+                md.LinkClicked += (kind, target) => fired = (kind.ToString(), target);
+
+                int at = md.Text.IndexOf("F-1a2b3c4d", StringComparison.Ordinal);
+                Assert.True(at >= 0, $"Markdown 渲染后的纯文本里找不到编号：{md.Text}");
+                ClickAt(md, md.GetPositionFromCharIndex(at + 3));
+
+                Assert.Equal("Finding", fired.kind);
+                Assert.Equal("F-1a2b3c4d", fired.target);
+            }
+            finally
+            {
+                host.Hide();
+                host.Dispose();
+            }
+        }
+
+        [StaFact]
+        public void Row_LeftClickOnFindingId_RaisesLinkClicked()
+        {
+            using var ownerFlow = new ChatFlowControl();
+            using var row = new ChatMessageRow(ownerFlow);
+            var host = new Form { Size = new Size(900, 400) };
+            host.Controls.Add(row);
+            host.Show();
+            try
+            {
+                var turn = new ChatTurn
+                {
+                    User = new ChatMessage("user", "记录结果"),
+                    Assistant = new ChatMessage("assistant", "已记录 F-1a2b3c4d 到记忆账本"),
+                };
+                row.Bind(new ChatFlowItem(turn, ChatFlowItemKind.Assistant), new Font("Consolas", 9.75F), 800);
+                var box = GetField<RowTextBox>(row, "txt");
+
+                (string kind, string target) fired = default;
+                row.LinkClicked += (_, kind, target) => fired = (kind.ToString(), target);
+
+                int at = box.Text.IndexOf("F-1a2b3c4d", StringComparison.Ordinal) + 3;
+                Assert.True(at >= 3, $"正文里找不到编号：{box.Text}");
+                ClickAt(box, box.PositionToPoint(at));
+
+                Assert.Equal("Finding", fired.kind);
+                Assert.Equal("F-1a2b3c4d", fired.target);
+            }
+            finally
+            {
+                host.Hide();
+                host.Dispose();
+            }
+        }
+
+        [StaFact]
+        public void MarkdownBox_ClickOnSessionId_RaisesLinkClicked()
+        {
+            using var md = new MarkdownRowTextBox();
+            var host = new Form { Size = new Size(900, 400) };
+            host.Controls.Add(md);
+            host.Show();
+            try
+            {
+                md.SetMarkdown("已交给 **I-1a2b3c4d** 处理，结果如下：\n\n- 第一条若干文字补充长度\n- 第二条确保走 markdown 渲染分支");
+                (string kind, string target) fired = default;
+                md.LinkClicked += (kind, target) => fired = (kind.ToString(), target);
+
+                int at = md.Text.IndexOf("I-1a2b3c4d", StringComparison.Ordinal);
+                Assert.True(at >= 0, $"Markdown 渲染后的纯文本里找不到会话 id：{md.Text}");
+                ClickAt(md, md.GetPositionFromCharIndex(at + 3));
+
+                Assert.Equal("Session", fired.kind);
+                Assert.Equal("I-1a2b3c4d", fired.target);
+            }
+            finally
+            {
+                host.Hide();
+                host.Dispose();
+            }
+        }
+
+        [StaFact]
         public void MarkdownBox_ClickOnImagePath_RaisesLinkClicked()
         {
             using var md = new MarkdownRowTextBox();

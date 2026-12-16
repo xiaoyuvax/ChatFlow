@@ -520,6 +520,22 @@ namespace ChatFlow.Tests
         }
 
         [Fact]
+        public void CollectLinks_FindingId_IsFindingLink()
+        {
+            var links = ChatTextStyler.CollectLinks("已记录 F-1a2b3c4d，另见 V-2b3c4d5e、S-3c4d5e6f、M-4d5e6f70；F-1a2b3c4de 不算");
+            Assert.Equal(4, links.Count);
+            Assert.All(links, l => Assert.Equal(ChatTextStyler.ChatLinkKind.Finding, l.Kind));
+            Assert.Equal(["F-1a2b3c4d", "V-2b3c4d5e", "S-3c4d5e6f", "M-4d5e6f70"], links.Select(l => l.Target).ToArray());
+        }
+
+        [Fact]
+        public void CollectLinks_FindingId_InsideCodeFence_IsNotLink()
+        {
+            var links = ChatTextStyler.CollectLinks("```\nF-1a2b3c4d\n```");
+            Assert.Empty(links);
+        }
+
+        [Fact]
         public void CollectLinks_SessionId_InsideCodeFence_IsNotLink()
         {
             var links = ChatTextStyler.CollectLinks("```\nI-1a2b3c4d\n```");

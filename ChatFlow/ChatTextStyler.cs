@@ -18,7 +18,7 @@ namespace ChatFlow
         // ============ 样式（按当前主题重建；FCTB 渲染期只读。Style 为抽象类，实际用 TextStyle） ============
         private static Style CodeBlockStyle, PathStyle, ToolCallStyle, ToolOkStyle, ToolFailStyle, ToolOutputStyle,
             AttachmentStyle, ReasoningMarkStyle, PromptBlockStyle, ResMarkStyle, FailureStyle, NoticeStyle,
-            HighlightStyle, SessionLinkStyle;
+            HighlightStyle, SessionLinkStyle, FindingLinkStyle;
 
         private static int _paletteStamp = int.MinValue;
 
@@ -45,6 +45,7 @@ namespace ChatFlow
                 // 分辨率档位词（1K/2K/4K/8K…）：深青加粗字，提醒用户留意这类词（同样不加字符底色）
                 ResMarkStyle = new TextStyle(new SolidBrush(Color.FromArgb(0x0E, 0x74, 0x90)), null, FontStyle.Bold);
                 SessionLinkStyle = new TextStyle(new SolidBrush(Color.FromArgb(0x72, 0x2E, 0xD1)), null, FontStyle.Underline | FontStyle.Bold);
+                FindingLinkStyle = new TextStyle(new SolidBrush(Color.FromArgb(0xA0, 0x4E, 0x00)), null, FontStyle.Underline);
             }
             else
             {
@@ -62,6 +63,7 @@ namespace ChatFlow
                 // 分辨率档位词：亮青加粗字（深色底上清晰，且不刺眼）
                 ResMarkStyle = new TextStyle(B(Color.FromArgb(0x7F, 0xE3, 0xE3)), null, FontStyle.Bold);
                 SessionLinkStyle = new TextStyle(B(Color.FromArgb(0xD3, 0xAD, 0xF7)), null, FontStyle.Underline | FontStyle.Bold);
+                FindingLinkStyle = new TextStyle(B(Color.FromArgb(0xF5, 0xB9, 0x7A)), null, FontStyle.Underline);
             }
             // 失败轮正文前缀：深色主题下深红看不清，跟着主题提亮一档
             FailureStyle = new TextStyle(new SolidBrush(FailureFore), null, FontStyle.Bold);
@@ -148,7 +150,7 @@ namespace ChatFlow
         [
             CodeBlockStyle, PathStyle,
             ToolCallStyle, ToolOkStyle, ToolFailStyle, ToolOutputStyle, AttachmentStyle, ReasoningMarkStyle,
-            PromptBlockStyle, ResMarkStyle, FailureStyle, NoticeStyle, HighlightStyle, SessionLinkStyle
+            PromptBlockStyle, ResMarkStyle, FailureStyle, NoticeStyle, HighlightStyle, SessionLinkStyle, FindingLinkStyle
         ];
 
         // ============ 正则（^ 锚点配 Multiline：逐行生效） ============
@@ -196,6 +198,8 @@ namespace ChatFlow
             File,
             /// <summary>会话 id（A-xxxxxxxx / I-xxxxxxxx）：宿主按 id 打开对应会话。</summary>
             Session,
+            /// <summary>findings 账本编号（F-/V-/S-/M-xxxxxxxx）：悬停显示详情，点击打开账本。</summary>
+            Finding,
         }
 
         /// <summary>文本中的一个可点击链接（绝对字符区间 + 目标文本）。</summary>
@@ -218,6 +222,7 @@ namespace ChatFlow
                 {
                     MarkdownLinkKind.Url => ChatLinkKind.Url,
                     MarkdownLinkKind.Session => ChatLinkKind.Session,
+                    MarkdownLinkKind.Finding => ChatLinkKind.Finding,
                     _ => ChatMedia.IsImage(link.Target) ? ChatLinkKind.ImageFile : ChatLinkKind.File,
                 };
                 // 聊天里只把「文件」当链接：无扩展名的目录路径多是命令参数，点开没有意义
@@ -273,7 +278,12 @@ namespace ChatFlow
                 int end = Math.Min(link.Start + link.Length, box[link.Line].Count);
                 if (end > link.Start)
                     new TextSelectionRange(box, link.Start, link.Line, end, link.Line)
-                        .SetStyle(link.Kind == MarkdownLinkKind.Session ? SessionLinkStyle : style);
+                        .SetStyle(link.Kind switch
+                        {
+                            MarkdownLinkKind.Session => SessionLinkStyle,
+                            MarkdownLinkKind.Finding => FindingLinkStyle,
+                            _ => style,
+                        });
             }
         }
 

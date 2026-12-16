@@ -93,13 +93,22 @@ namespace ChatFlow
         /// <summary>会话 id 链接悬停时查不到标题的兜底提示。</summary>
         private const string SessionLinkFallbackTip = "点击打开会话";
 
-        /// <summary>会话 id 链接悬停：宿主按 id 查标题并显示在浮层里（查不到只显示兜底文案）。</summary>
+        /// <summary>findings 编号链接悬停时查不到详情的兜底提示。</summary>
+        private const string FindingLinkFallbackTip = "点击打开记忆账本";
+
+        /// <summary>会话 id / findings 编号链接悬停：宿主按目标查详情并显示在浮层里（查不到只显示兜底文案）。</summary>
         private void ShowSessionLinkTip(Control source, ChatTextStyler.ChatLinkKind kind, string target, Point screen)
         {
-            if (kind != ChatTextStyler.ChatLinkKind.Session) return;
-            string title = owner.SessionTitle?.Invoke(target);
-            tableTip.Show(string.IsNullOrWhiteSpace(title) ? SessionLinkFallbackTip : title,
-                source, source.PointToClient(screen), 3000);
+            string text = kind switch
+            {
+                ChatTextStyler.ChatLinkKind.Session => owner.SessionTitle?.Invoke(target) ?? "",
+                ChatTextStyler.ChatLinkKind.Finding => owner.FindingTip?.Invoke(target) ?? "",
+                _ => null,
+            };
+            if (text == null) return;
+            if (string.IsNullOrWhiteSpace(text))
+                text = kind == ChatTextStyler.ChatLinkKind.Finding ? FindingLinkFallbackTip : SessionLinkFallbackTip;
+            tableTip.Show(text, source, source.PointToClient(screen), 3000);
         }
 
         /// <summary>思考区展开状态切换（由折叠头点击触发）。</summary>
@@ -1720,6 +1729,7 @@ namespace ChatFlow
             {
                 MarkdownLinkKind.Url => ChatTextStyler.ChatLinkKind.Url,
                 MarkdownLinkKind.Session => ChatTextStyler.ChatLinkKind.Session,
+                MarkdownLinkKind.Finding => ChatTextStyler.ChatLinkKind.Finding,
                 _ => ChatMedia.IsImage(link.Target) ? ChatTextStyler.ChatLinkKind.ImageFile
                     : ChatTextStyler.ChatLinkKind.File,
             };
@@ -1777,24 +1787,26 @@ namespace ChatFlow
 
         private MarkdownLink? sessionHoverLink;
 
-        /// <summary>悬停在会话 id 链接上时通知宿主显示标题提示；移开时通知收起。</summary>
+        /// <summary>悬停在可提示链接（会话 id / findings 编号）上时通知宿主显示提示；移开时通知收起。</summary>
         private void UpdateSessionLinkHover(Point at)
         {
             if (!MarkdownLinksEnabled) return;
             MarkdownLink? hit = null;
-            foreach (var link in MarkdownLinks)
-                if (link.Kind == MarkdownLinkKind.Session)
-                {
-                    var place = PointToPlace(at);
-                    if (place.iLine == link.Line && place.iChar >= link.Start && place.iChar < link.Start + link.Length)
+            var links = MarkdownLinks;
+            if (links.Count > 0)
+            {
+                var place = PointToPlace(at);
+                foreach (var link in links)
+                    if (link.Kind is MarkdownLinkKind.Session or MarkdownLinkKind.Finding
+                        && place.iLine == link.Line && place.iChar >= link.Start && place.iChar < link.Start + link.Length)
                     {
                         hit = link;
                         break;
                     }
-                }
+            }
             if (Nullable.Equals(hit, sessionHoverLink)) return;
             sessionHoverLink = hit;
-            if (hit != null) LinkHovered?.Invoke(ChatTextStyler.ChatLinkKind.Session, hit.Value.Target, PointToScreen(at));
+            if (hit != null) LinkHovered?.Invoke(KindOf(hit.Value), hit.Value.Target, PointToScreen(at));
             else LinkLeft?.Invoke();
         }
 
@@ -1923,7 +1935,13 @@ namespace ChatFlow
                    || text.IndexOf(":/", StringComparison.Ordinal) >= 0
                    || text.IndexOf(":\\", StringComparison.Ordinal) >= 0
                    || text.IndexOf("\\\\", StringComparison.Ordinal) >= 0
-                   || text.IndexOf('@') >= 0);
+                   || text.IndexOf('@') >= 0
+                   || text.IndexOf("A-", StringComparison.Ordinal) >= 0
+                   || text.IndexOf("I-", StringComparison.Ordinal) >= 0
+                   || text.IndexOf("F-", StringComparison.Ordinal) >= 0
+                   || text.IndexOf("V-", StringComparison.Ordinal) >= 0
+                   || text.IndexOf("S-", StringComparison.Ordinal) >= 0
+                   || text.IndexOf("M-", StringComparison.Ordinal) >= 0);
 
         private void ApplyLinkStyle()
         {
@@ -1933,6 +1951,9 @@ namespace ChatFlow
             Color sessionAccent = ChatTheme.Current != null
                 ? Color.FromArgb(0xD3, 0xAD, 0xF7)
                 : Color.FromArgb(0x72, 0x2E, 0xD1);
+            Color findingAccent = ChatTheme.Current != null
+                ? Color.FromArgb(0xF5, 0xB9, 0x7A)
+                : Color.FromArgb(0xA0, 0x4E, 0x00);
             linkFont ??= new Font(Font, Font.Style | FontStyle.Underline);
             sessionLinkFont ??= new Font(Font, Font.Style | FontStyle.Underline | FontStyle.Bold);
             int selStart = SelectionStart, selLength = SelectionLength;
@@ -1940,7 +1961,12 @@ namespace ChatFlow
             {
                 if (link.Start < 0 || link.Start + link.Length > TextLength) continue;
                 Select(link.Start, link.Length);
-                SelectionColor = link.Kind == ChatTextStyler.ChatLinkKind.Session ? sessionAccent : accent;
+                SelectionColor = link.Kind switch
+                {
+                    ChatTextStyler.ChatLinkKind.Session => sessionAccent,
+                    ChatTextStyler.ChatLinkKind.Finding => findingAccent,
+                    _ => accent,
+                };
                 SelectionFont = link.Kind == ChatTextStyler.ChatLinkKind.Session ? sessionLinkFont : linkFont;
             }
             Select(selStart, selLength);
@@ -1977,10 +2003,12 @@ namespace ChatFlow
             bool overLink = link != null;
             if ((Cursor == Cursors.Hand) != overLink)
                 Cursor = overLink ? Cursors.Hand : plainCursor;
-            string session = link?.Kind == ChatTextStyler.ChatLinkKind.Session ? link.Value.Target : null;
-            if (session == sessionHoverTarget) return;
-            sessionHoverTarget = session;
-            if (session != null) LinkHovered?.Invoke(ChatTextStyler.ChatLinkKind.Session, session, PointToScreen(e.Location));
+            string target = link?.Kind is ChatTextStyler.ChatLinkKind.Session or ChatTextStyler.ChatLinkKind.Finding
+                ? link.Value.Kind + "|" + link.Value.Target
+                : null;
+            if (target == sessionHoverTarget) return;
+            sessionHoverTarget = target;
+            if (link != null && target != null) LinkHovered?.Invoke(link.Value.Kind, link.Value.Target, PointToScreen(e.Location));
             else LinkLeft?.Invoke();
         }
 

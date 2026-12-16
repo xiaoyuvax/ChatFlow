@@ -122,6 +122,10 @@ namespace ChatFlow
         [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
         public Func<string, string> SessionTitle { get; set; }
 
+        /// <summary>宿主注入：按 findings 账本编号（F-/V-/S-/M-xxxxxxxx）查详情文本，供编号链接悬停提示用；查不到返回 null/空。</summary>
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        public Func<string, string> FindingTip { get; set; }
+
         /// <summary>右键菜单切换「选择」模式后触发（宿主据此同步工具栏开关）。</summary>
         public event EventHandler SelectionModeChanged;
 
