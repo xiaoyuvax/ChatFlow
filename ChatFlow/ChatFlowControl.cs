@@ -2747,6 +2747,10 @@ namespace ChatFlow
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
+            // 记下初始尺寸：否则「第一次尺寸变化就是变大」时 FillExposedOnGrow 没得比，
+            // WS_EX_COMPOSITED 的离屏缓冲里那条新带保持未初始化像素（浅色主题下是黑的）。
+            lastClientSize = ClientSize;
+            lastClientSizeKnown = true;
             ClearHeights();
             UpdateScrollAndLayout();
         }
