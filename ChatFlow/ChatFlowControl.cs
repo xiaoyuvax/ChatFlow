@@ -20,6 +20,8 @@ namespace ChatFlow
         private readonly Dictionary<ChatFlowItem, ChatThinkingRow> thinkingRows = [];
         private string expandedSurveyId;
         private readonly Dictionary<ChatFlowItem, int> heightCache = [];
+        /// <summary>上次重建时各条目的正文快照：下次重建据此判断旧高度还能不能沿用（内容变了的条目必须重估）。</summary>
+        private Dictionary<(ChatTurn, ChatFlowItemKind, int, bool, int), (string Text, string Thinking, bool Expanded)> heightTexts = [];
 
         /// <summary>已经用真实渲染量过高度的条目：校准时只重测估算出来的行。</summary>
         private readonly HashSet<ChatFlowItem> measuredItems = [];
@@ -1022,6 +1024,7 @@ namespace ChatFlow
             // 否则用户往上翻历史时，任何一次刷新（流式增量、宿主整表刷新）都会按估算重排，
             // 把眼前的正文弹到别处（用户侧表现：一拖滚动条就弹回某一行、开头文字选不住）。
             var anchor = !autoScrollToEnd ? CaptureTurnAnchor() : null;
+            var carried = CarryHeights();
             items.Clear();
             ClearHeights();
             InvalidateScrollTicks();
@@ -1099,9 +1102,78 @@ namespace ChatFlow
                     items.Add(new ChatFlowItem(streamingTurn, ChatFlowItemKind.Thinking));
             }
 
+            var keys = ItemKeys(items);
+            ApplyCarriedHeights(carried, keys);
             UpdateScrollAndLayout();
+            CaptureHeightTexts(keys);
             if (anchor is { } a) RestoreTurnAnchor(a);
             if (autoScrollToEnd) ScrollToEnd();
+        }
+
+        /// <summary>
+        /// 结构重建时沿用未变化条目的行高：大会话每来一条新消息（宿主提示、协作汇报）都会整表重建，
+        /// 若把全部高度作废，<see cref="EstimateItem"/> 会逐字符重估全部历史正文的行数——
+        /// 实测一次 1s 以上，正好卡住用户正在打字的输入框。
+        /// 只搬「上次重建以来正文、思考区、展开态都没变」的条目；流式那一轮正文还在长，必须重估。
+        /// </summary>
+        private Dictionary<(ChatTurn, ChatFlowItemKind, int, bool, int), (int Height, bool Measured)>
+            CarryHeights()
+        {
+            var carried = new Dictionary<(ChatTurn, ChatFlowItemKind, int, bool, int), (int Height, bool Measured)>(items.Count);
+            var keys = ItemKeys(items);
+            for (int i = 0; i < items.Count; i++)
+            {
+                var item = items[i];
+                if (item.Turn == null || item.Turn.Streaming) continue;
+                if (!heightCache.TryGetValue(item, out int height) || height <= 0) continue;
+                if (!heightTexts.TryGetValue(keys[i], out var prev)) continue;
+                // 内容或展开态变了，旧高度不再成立：留给估算按新内容重算
+                if (!string.Equals(prev.Text, item.Text, StringComparison.Ordinal)
+                    || !string.Equals(prev.Thinking, item.ThinkingText, StringComparison.Ordinal)
+                    || prev.Expanded != item.ThinkingExpanded) continue;
+                carried[keys[i]] = (height, measuredItems.Contains(item));
+            }
+            return carried;
+        }
+
+        /// <summary>条目的跨重建身份：同一轮、同一种条目、同一分段与续片序号（长正文拆出的多个续片序号不同）。</summary>
+        private static List<(ChatTurn, ChatFlowItemKind, int, bool, int)> ItemKeys(List<ChatFlowItem> list)
+        {
+            var seen = new Dictionary<(ChatTurn, ChatFlowItemKind, int, bool), int>();
+            var keys = new List<(ChatTurn, ChatFlowItemKind, int, bool, int)>(list.Count);
+            foreach (var item in list)
+            {
+                var k = (item.Turn, item.Kind, item.Phase, item.IsContinuation);
+                int ordinal = seen.TryGetValue(k, out int n) ? n : 0;
+                seen[k] = ordinal + 1;
+                keys.Add((item.Turn, item.Kind, item.Phase, item.IsContinuation, ordinal));
+            }
+            return keys;
+        }
+
+        private void ApplyCarriedHeights(
+            Dictionary<(ChatTurn, ChatFlowItemKind, int, bool, int), (int Height, bool Measured)> carried,
+            List<(ChatTurn, ChatFlowItemKind, int, bool, int)> keys)
+        {
+            if (carried.Count == 0) return;
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (!carried.TryGetValue(keys[i], out var old)) continue;
+                heightCache[items[i]] = old.Height;
+                if (old.Measured) measuredItems.Add(items[i]);
+            }
+        }
+
+        private void CaptureHeightTexts(List<(ChatTurn, ChatFlowItemKind, int, bool, int)> keys)
+        {
+            var next = new Dictionary<(ChatTurn, ChatFlowItemKind, int, bool, int), (string Text, string Thinking, bool Expanded)>(items.Count);
+            for (int i = 0; i < items.Count; i++)
+            {
+                var item = items[i];
+                if (item.Turn == null || item.Turn.Streaming) continue;
+                next[keys[i]] = (item.Text, item.ThinkingText, item.ThinkingExpanded);
+            }
+            heightTexts = next;
         }
 
         /// <summary>视口顶部所在的轮，以及轮顶到视口顶的像素偏移。
