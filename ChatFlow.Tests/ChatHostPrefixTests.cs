@@ -89,9 +89,9 @@ namespace ChatFlow.Tests
             Assert.True(note < third, "回调被堆到了整轮末尾（应在第 3 步分段之前）");
         }
 
-        /// <summary>上下文压缩摘要没有步锚点：仍排在整轮答复之后（摘要落在被压缩的内容下方）。</summary>
+        /// <summary>自动压缩摘要带步锚点：插在压缩那一步的分段之后、下一步思考链的折叠头之前；无步号（手动 /compact）仍排整轮末尾。</summary>
         [StaFact]
-        public void Compaction_note_stays_after_the_answer()
+        public void Compaction_note_anchors_to_its_step_and_step_less_stays_after_the_answer()
         {
             var turn = new ChatTurn
             {
@@ -100,7 +100,11 @@ namespace ChatFlow.Tests
             };
             turn.Phases.Add((1, 1, "第 1 步思考", "答"));
             turn.Phases.Add((2, 1, "第 2 步思考", ""));
-            turn.Notes = [new ChatNote { Kind = "compact", Text = "1,000 → 200 tokens", Step = 1 }];
+            turn.Notes =
+            [
+                new ChatNote { Kind = "compact", Text = "1,000 → 200 tokens", Step = 1 },
+                new ChatNote { Kind = "compact", Text = "手动压缩" }
+            ];
             var book = new ChatTurnBook();
             book.AddTurn(turn);
             using var flow = new ChatFlowControl();
@@ -110,10 +114,13 @@ namespace ChatFlow.Tests
             var items = ((IList)typeof(ChatFlowControl)
                 .GetField("items", BindingFlags.Instance | BindingFlags.NonPublic)!
                 .GetValue(flow)!).Cast<ChatFlowItem>().ToList();
-            int lastPhase = items.FindLastIndex(i => ReferenceEquals(i.Turn, turn) && i.Phase == 1);
-            int note = items.FindIndex(i => i.Notice && !ReferenceEquals(i.Turn, turn));
-            Assert.True(lastPhase >= 0 && note >= 0, "缺条目");
-            Assert.True(note > lastPhase, "压缩摘要应排在整轮答复之后");
+            int first = items.FindIndex(i => ReferenceEquals(i.Turn, turn) && i.Phase == 0);
+            int second = items.FindIndex(i => ReferenceEquals(i.Turn, turn) && i.Phase == 1);
+            int stepped = items.FindIndex(i => i.Notice && i.ThinkingText == "1,000 → 200 tokens");
+            int manual = items.FindIndex(i => i.Notice && i.ThinkingText == "手动压缩");
+            Assert.True(first >= 0 && second >= 0 && stepped >= 0 && manual >= 0, "缺条目");
+            Assert.True(stepped > first && stepped < second, "带步号的压缩摘要应插在第 1 步分段之后、第 2 步思考之前");
+            Assert.True(manual > second, "无步号的压缩摘要应排在整轮答复之后");
         }
 
         /// <summary>按轮显示（StepSpan=0）的分段也带锚点 Step：宿主消息按步落到对应段后，且折叠头不标「第 N 步」。</summary>

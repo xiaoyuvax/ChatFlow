@@ -241,5 +241,38 @@ namespace ChatFlow.Tests
             host.Hide();
         }
     }
+
+    /// <summary>用户自己输入的内容永远不做 markdown 渲染：md 格式字符原样保留（不隐藏、不重塑成排版），
+    /// 但围栏里的源码仍由 FCTB 按语言着色。</summary>
+    [StaFact]
+    public void Bind_UserMessage_KeepsRawMarkdownSyntax()
+    {
+        using var flow = new ChatFlowControl();
+        using var row = new ChatMessageRow(flow);
+        var font = new System.Drawing.Font("Consolas", 9.75F);
+        using var host = new WF.Form();
+        host.Controls.Add(row);
+        host.Show();
+        try
+        {
+            string raw = "## 标题\n\n**粗体** 与 `code`\n\n```csharp\nint x = 1;\n```";
+            var turn = new ChatTurn
+            {
+                User = new ChatMessage("user", raw),
+                Assistant = new ChatMessage("assistant", "答"),
+            };
+            row.Bind(new ChatFlowItem(turn, ChatFlowItemKind.User), font, 600);
+
+            Assert.False(row.IsMarkdownRendered);
+            Assert.True(row.BodyBox.Visible);
+            Assert.Equal(raw, row.BodyBox.Text);
+            Assert.Empty(row.CodeBoxes);
+        }
+        finally
+        {
+            font.Dispose();
+            host.Hide();
+        }
+    }
 }
 }

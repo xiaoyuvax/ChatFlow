@@ -398,7 +398,10 @@ namespace ChatFlow
 
         // ============ 入口 ============
         /// <summary>正文消息样式。text 为 null/空时仅清空旧样式。</summary>
-        public static void ApplyBody(RowTextBox box, string text, bool streaming = false, FoldSnapshot keepFolds = null)
+        /// <param name="markdownStyling">false = 用户自己输入的原文：不做 markdown 着色、不隐藏源码标记、
+        /// 不改写表格，代码围栏照旧按语言高亮（用户要求原样看到自己写的 md 字符）。</param>
+        public static void ApplyBody(RowTextBox box, string text, bool streaming = false, FoldSnapshot keepFolds = null,
+            bool markdownStyling = true)
         {
             EnsureStyles();
             if (box == null || box.IsDisposed) return;
@@ -413,11 +416,19 @@ namespace ChatFlow
                 ApplyPromptBlockStyle(box, text);
                 // 分辨率档位词（8K/4K…）：先标出来提醒留意，路径/链接等更具体的样式仍可覆盖它
                 range.SetStyle(ResMarkStyle, ResolutionWordRegex);
-                // markdown 着色、源码标记隐藏、URL/路径识别、表格对齐：全部由 FCTB 承担
-                box.ApplyMarkdownBody(alignTables: !streaming);
-                // 工具行（">> Tool[args]"）以 &gt;&gt; 开头会被 markdown 块引用识别（(? {0,3}>)+ 把 >> 当引号吞掉），
-                // MarkdownBlockStyle 会整行铺灰底；工具行是执行提示不是 markdown 块，清掉块级样式。
-                ClearToolLineBlockStyles(box, text);
+                if (markdownStyling)
+                {
+                    // markdown 着色、源码标记隐藏、URL/路径识别、表格对齐：全部由 FCTB 承担
+                    box.ApplyMarkdownBody(alignTables: !streaming);
+                    // 工具行（">> Tool[args]"）以 &gt;&gt; 开头会被 markdown 块引用识别（(? {0,3}>)+ 把 >> 当引号吞掉），
+                    // MarkdownBlockStyle 会整行铺灰底；工具行是执行提示不是 markdown 块，清掉块级样式。
+                    ClearToolLineBlockStyles(box, text);
+                }
+                else
+                {
+                    // 原文不做 markdown 处理，但围栏里的源码仍要按语言着色
+                    ApplyFencedCodeSyntax(box, text);
+                }
                 // 工具行按工具样式染色（与思考区同一套规则：工具名与方括号着色，前缀/参数/耗时保持正文色）
                 range.SetStyle(ToolCallStyle, ToolCallRegex);
                 ApplySpanStyles(box, ToolCallStyle, CollectToolMarkSpans(text));

@@ -76,6 +76,7 @@ namespace ChatFlow
         private bool _mdStreaming;                // 判定时的流式标志
         private bool _mdReady;                    // 判定时的 MarkdownReady（滚动暂停会翻转 useMarkdown）
         private bool _mdFailed;                   // 失败说明等强制纯文本的标记
+        private bool _mdUser;                     // 判定时的用户/助手身份（用户消息永不渲 markdown）
         private bool _mdUseMarkdown;
 #if NET8_0_OR_GREATER
         private List<(bool IsCode, string Content, string Lang)> _mdSegments;
@@ -396,7 +397,8 @@ namespace ChatFlow
             bool mdCacheHit = ReferenceEquals(_mdSource, body)
                               && _mdStreaming == item.Turn.Streaming
                               && _mdReady == owner.MarkdownReady
-                              && _mdFailed == failed;
+                              && _mdFailed == failed
+                              && _mdUser == item.IsUser;
             bool useMarkdown = false;
             if (!mdCacheHit)
             {
@@ -404,8 +406,10 @@ namespace ChatFlow
                 _mdStreaming = item.Turn.Streaming;
                 _mdReady = owner.MarkdownReady;
                 _mdFailed = failed;
+                _mdUser = item.IsUser;
 #if NET8_0_OR_GREATER
-                useMarkdown = _mdUseMarkdown = !failed && owner.MarkdownReady
+                // 用户自己输入的内容永远按原文显示（markdown 字符原样保留），只有助手正文才渲染 markdown
+                useMarkdown = _mdUseMarkdown = !failed && !item.IsUser && owner.MarkdownReady
                               && ChatMarkdown.UseMarkdown(item.Text, item.Turn.Streaming, out _mdSegments);
 #else
                 useMarkdown = _mdUseMarkdown = false;
@@ -466,7 +470,7 @@ namespace ChatFlow
                         || now - _bodyRestyleAt >= BodyRestyleIntervalMs
                         || body.Length - _bodyRestyleLength >= BodyRestyleDelta)
                     {
-                        ChatTextStyler.ApplyBody(txt, body, item.Turn.Streaming, folds);
+                        ChatTextStyler.ApplyBody(txt, body, item.Turn.Streaming, folds, markdownStyling: !item.IsUser);
                         _bodyRestyleAt = now;
                         _bodyRestyleLength = body.Length;
                     }
@@ -1007,7 +1011,7 @@ namespace ChatFlow
             string body = ChatTextStyler.IndentPromptBlocks(fullText);
             var folds = ChatTextStyler.CaptureFolds(txt);
             txt.SetTextCaretEnd(body);
-            ChatTextStyler.ApplyBody(txt, body, Item.Turn.Streaming, folds);
+            ChatTextStyler.ApplyBody(txt, body, Item.Turn.Streaming, folds, markdownStyling: Item?.IsUser != true);
             // 绕过 Bind 直接改了文本：让下次 Bind 按全量重绑，别把这次的内容当成增量起点
             _bodyRendered = body;
             _bodyText = body;

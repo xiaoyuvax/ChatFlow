@@ -980,7 +980,7 @@ namespace ChatFlow
             };
         }
 
-        /// <summary>每条宿主消息该排在哪个分段之后：-1 = 整轮末尾（压缩摘要 / 旧记录），-2 = 所有分段之前（开轮就插进来的），
+        /// <summary>每条宿主消息该排在哪个分段之后：-1 = 整轮末尾（无步号 / 旧记录），-2 = 所有分段之前（开轮就插进来的），
         /// 其余 = 该分段下标。判据是消息插入时这一轮已经开始的模型请求数 <see cref="ChatNote.Step"/>：
         /// 排在「起点不晚于它的最后那一段」之后（那一刻已经有内容的分段都算在它前面）。</summary>
         internal static int[] NoteAnchors(ChatTurn turn)
@@ -997,10 +997,8 @@ namespace ChatFlow
             for (int i = 0; i < notes.Count; i++)
             {
                 var note = notes[i];
-                // 上下文压缩摘要没有步锚点（落在被压缩的内容下方）；无步号或旧记录同样放末尾
-                if (note == null || note.Step is not { } step
-                    || string.Equals(note.Kind, "compact", StringComparison.OrdinalIgnoreCase)
-                    || !hasAnchor)
+                // 带步锚点的宿主消息（含上下文压缩摘要）落在对应步之后；只有没有步号或旧记录才放整轮末尾
+                if (note == null || note.Step is not { } step || !hasAnchor)
                 {
                     result[i] = -1;
                     continue;
@@ -1470,7 +1468,7 @@ namespace ChatFlow
                 // 只有「用户正在这段里选字」才不动：重绑会清掉选区。
                 // 鼠标只是停在行上不算（曾经按 row.Bounds.Contains(cursor) 跳过，结果被跳过的那行
                 // 永远不会再有下一次升级窗口，鼠标恰好压在聊天区时切回来一直是纯文本）。
-                if (row.IsMarkdownRendered || row.HasTextSelection) continue;
+                if (row.IsMarkdownRendered || row.HasTextSelection || item.IsUser) continue;
                 if (!ChatMarkdown.UseMarkdown(item.Text, item.Turn.Streaming)) continue;
                 // 上一拍补过它却还是纯文本（这行渲不成 markdown）：跳过，否则同一行每 16ms 重绑一次，
                 // 节拍器永远停不下来，界面一直卡。
