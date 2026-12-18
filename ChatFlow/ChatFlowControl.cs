@@ -1633,6 +1633,16 @@ namespace ChatFlow
                 SetScrollValueInternal(Math.Min(vbar.Value, maxScroll));
         }
 
+        /// <summary>摆放一行（设置 bounds）——仅在 bounds 真的有变化时才调 SetBounds。
+        /// WinForms 的 SetBounds 即便值不变也会触发控件 Invalidate：FCTB（自绘富文本）重绘即闪，
+        /// 表现为「新增一行出现时上方所有 FCTB 行都闪一下」（Relayout 每次重排都对可见行 SetBounds）。
+        /// 位置/大小没变就跳过，避免无谓重绘。</summary>
+        private static void PlaceRow(Control row, int x, int y, int width, int height)
+        {
+            var target = new Rectangle(x, y, width, height);
+            if (row.Bounds != target) row.SetBounds(x, y, width, height);
+        }
+
         /// <summary>把可见窗口 ± 一屏缓冲范围内的条目实例化，其余回收。
         /// 行高以真实渲染测量为准（Bind 返回测量值），与估算不符时校正缓存并重排直至收敛。</summary>
         private void Relayout()
@@ -1940,7 +1950,7 @@ namespace ChatFlow
                             corrected = true;
                         }
                     }
-                    row.SetBounds(0, y - viewTop, rowWidth, prefixSum[i + 1] - prefixSum[i]);
+                    PlaceRow(row, 0, y - viewTop, rowWidth, prefixSum[i + 1] - prefixSum[i]);
                     y = prefixSum[i + 1];
                 }
 
@@ -1967,7 +1977,7 @@ namespace ChatFlow
                 foreach (var (item, row) in realized.ToArray())
                 {
                     if (!itemIndex.TryGetValue(item, out int idx)) continue;
-                    row.SetBounds(0, prefixSum[idx] - viewTop, finalWidth, prefixSum[idx + 1] - prefixSum[idx]);
+                    PlaceRow(row, 0, prefixSum[idx] - viewTop, finalWidth, prefixSum[idx + 1] - prefixSum[idx]);
                 }
             }
         }
@@ -2165,7 +2175,14 @@ namespace ChatFlow
         {
             if (!autoScrollToEnd) return;
             if (DataSource?.Turns.LastOrDefault()?.Streaming == true) return;
-            RemeasureLayout();
+            // 只在还有未经真实渲染实测的行时才补测：RemeasureLayout 会清空全部高度缓存并重排整屏，
+            // 已经实测过再每点一次都重测，表现为「焦点切换时 chatflow 抖一下」。没有未实测行就跳过。
+            bool anyUnmeasured = false;
+            for (int i = items.Count - 1; i >= 0; i--)
+            {
+                if (!measuredItems.Contains(items[i])) { anyUnmeasured = true; break; }
+            }
+            if (anyUnmeasured) RemeasureLayout();
         }
 
         /// <summary>滚动到指定回话（顶部对齐可见）。</summary>
