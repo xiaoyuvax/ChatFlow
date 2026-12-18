@@ -1734,6 +1734,11 @@ namespace ChatFlow
             // 链接识别、点击命中与手型光标都由 FCTB 负责（MarkdownLinks / MarkdownLinkClicked）
             MarkdownLinksEnabled = true;
             MarkdownLinkClicked += (_, e) => LinkClicked?.Invoke(KindOf(e.Link), e.Link.Target);
+            // 按当前聊天主题给初始底色（深色主题=ChatTheme.Back，浅色/未设=WhiteSmoke）。FCTB 基类构造把 BackColor/IndentBackColor
+            // 设成 White/WhiteSmoke；若等到 Bind 才改深色，新建的 FCTB 行在 Bind 之前会被画一帧白底 → 「FCTB 出来时闪一下」。
+            var themeBack = ChatTheme.Current?.Back ?? Color.WhiteSmoke;
+            BackColor = themeBack;
+            IndentBackColor = themeBack;
         }
 
         /// <summary>FCTB 的链接种类 → 聊天层的种类（图像文件单独一类，宿主据此预览而不是当文本打开）。</summary>
