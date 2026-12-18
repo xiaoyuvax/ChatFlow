@@ -86,9 +86,9 @@ namespace ChatFlow
         private readonly Dictionary<ChatFlowItem, int> itemIndex = [];
 
         /// <summary>正文走 markdown 渲染的字符上限（默认 3000，超过改用带样式的纯文本）；宿主按设置覆盖，非正数回落默认。</summary>
-        /// <summary>宿主窗口用 WS_EX_COMPOSITED 整窗离屏合成时，本控件再开自身双缓冲会「双重合成」导致文字闪烁。
-        /// 置 true 则构造时不设 OptimizedDoubleBuffer/AllPaintingInWmPaint，单缓冲交给整窗合成（OpenLoop 主窗体用）。
-        /// 默认 false，不影响其它宿主。</summary>
+        /// <summary>宿主窗口用 WS_EX_COMPOSITED 整窗离屏合成时，本控件再开自身双缓冲会「双重合成」可能导致文字闪烁。
+        /// 置 true 则构造时不设 OptimizedDoubleBuffer/AllPaintingInWmPaint，单缓冲交给整窗合成。默认 false，不影响其它宿主。
+        /// 用临时测试工程对比开/关差异：true 时单缓冲（WS_EX_COMPOSITED 合成），false 时自身双缓冲。</summary>
         public static bool DisableOwnDoubleBuffer;
 
         public static int MarkdownMaxChars
@@ -457,7 +457,7 @@ namespace ChatFlow
         public ChatFlowControl()
         {
             var styles = ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint;
-            if (!DisableOwnDoubleBuffer) styles |= ControlStyles.OptimizedDoubleBuffer;   // WS_EX_COMPOSITED 下交给整窗合成，避免双重合成闪烁
+            if (!DisableOwnDoubleBuffer) styles |= ControlStyles.OptimizedDoubleBuffer;   // 开/关自身双缓冲，供 WS_EX_COMPOSITED 场景实验
             SetStyle(styles, true);
             // 不要 ResizeRedraw：它让每个像素的 resize 都把整个聊天区重画一遍，
             // 2750x1290 的双缓冲位图就是 35MB/帧，拖动直接卡死。露出/收起的那一条由系统自己失效重画。
