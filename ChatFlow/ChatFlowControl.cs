@@ -2967,7 +2967,8 @@ public sealed class ChatLinkClickedEventArgs : EventArgs
         /// 流式期间**不堆积已完成工具行**（历史 bug：正文底部堆到 11 行，与思考区轨迹重复）——正文为空时
         /// 先显示正在执行的工具行（<see cref="ChatTurn.ToolStatusText"/>，并行批次多行齐显、整批清除），
         /// 其次思维链尾部闪现（工具行独占窗口过后才有），两者都没有才退到本回合最近的工具行
-        /// （<see cref="ChatTurn.LastToolLine"/>）；执行结束后一次性前置完整工具行。</summary>
+        /// （<see cref="ChatTurn.LastToolLine"/>）；执行结束后一次性前置完整工具行。
+        /// 思维区展开时正文只填模型输出的正文，不再闪现工具行或思维链尾部（信息已在思维区里看得到）。</summary>
         public string Text
         {
             get
@@ -2979,15 +2980,17 @@ public sealed class ChatLinkClickedEventArgs : EventArgs
                 if (Phase >= 0)
                 {
                     string phaseAnswer = Phase < Turn.Phases.Count ? Turn.Phases[Phase].Answer : string.Empty;
-                    // 末段正文还没出字时，正文区照旧显示工具行（执行中的行优先，其次思维链尾部闪现），
-                    // 两者都没有才退到本回合最近的工具行（与不分段时的流式分支一致）
-                    if (phaseAnswer.Length == 0 && Turn.Streaming && Phase == Turn.Phases.Count - 1)
+                    // 末段正文还没出字时，思维区折叠着就显示工具行（执行中的行优先，其次思维链尾部闪现），
+                    // 两者都没有才退到本回合最近的工具行；思维区展开时只等模型输出正文
+                    if (phaseAnswer.Length == 0 && Turn.Streaming && Phase == Turn.Phases.Count - 1
+                        && !ThinkingExpanded)
                         return Turn.ToolStatusText ?? Turn.FlashText ?? Turn.LastToolLine ?? string.Empty;
                     return phaseAnswer;
                 }
                 if (IsUser) return Turn.UserBody;
                 if (Turn.Streaming)
                     return !string.IsNullOrEmpty(Turn.AssistantText) ? Turn.AssistantText
+                        : ThinkingExpanded ? string.Empty
                         : Turn.ToolStatusText ?? Turn.FlashText ?? Turn.LastToolLine ?? string.Empty;
                 // 正文只放答复；思维链与工具轨迹进思考区（FCTB，默认折叠）
                 return Turn.AssistantText;
@@ -2999,6 +3002,7 @@ public sealed class ChatLinkClickedEventArgs : EventArgs
         internal bool ReserveBody
             => Kind == ChatFlowItemKind.Assistant && Turn.Streaming
                && (Phase < 0 || Phase == Turn.Phases.Count - 1)
+               && !ThinkingExpanded
                && Text.Length == 0
                && (Turn.ToolStatusText != null || Turn.ToolStepCount > 0 || Turn.FlashText != null);
 

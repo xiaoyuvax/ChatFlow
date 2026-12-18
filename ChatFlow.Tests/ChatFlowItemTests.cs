@@ -144,7 +144,7 @@ namespace ChatFlow.Tests
         }
 
         [Fact]
-        public void Text_TimelineStreamingShowsStatus_ThinkingKeepsTimeline()
+        public void Text_TimelineStreamingShowsStatusOnlyWhenThinkingCollapsed()
         {
             var turn = new ChatTurn
             {
@@ -155,8 +155,69 @@ namespace ChatFlow.Tests
             };
             var item = new ChatFlowItem(turn, ChatFlowItemKind.Assistant);
 
-            Assert.Equal("正在调用 Grep…", item.Text);
+            // 时间线默认展开：正文只等模型正文，不闪工具行
+            Assert.Equal(string.Empty, item.Text);
             Assert.Equal("先看仓库。", item.ThinkingText);
+
+            // 折叠后保持旧规则：正文显示执行中的工具行
+            turn.ThinkingExpanded = false;
+            Assert.Equal("正在调用 Grep…", item.Text);
+        }
+
+        [Fact]
+        public void Text_PhaseLastSegment_ExpandedThinkingHidesToolLines()
+        {
+            var turn = new ChatTurn
+            {
+                Assistant = new ChatMessage("assistant", ""),
+                ToolStatusText = " >> Read[path=a.cs]",
+                Streaming = true
+            };
+            turn.Phases.Add((1, 1, "想一", "正文一"));
+            turn.Phases.Add((2, 2, "想二", ""));
+            turn.ThinkingExpanded = true;   // 分段默认收起（没有时间线），这里显式展开
+
+            var last = new ChatFlowItem(turn, ChatFlowItemKind.Assistant) { Phase = 1 };
+            // 分段展开着：末段正文还没出字，正文区留空等模型正文
+            Assert.Equal(string.Empty, last.Text);
+            Assert.False(last.ReserveBody);
+
+            // 折叠这一段后按旧规则显示工具行
+            last.ToggleThinking();
+            Assert.Equal(" >> Read[path=a.cs]", last.Text);
+        }
+
+        [Fact]
+        public void Text_ExpandedThinkingHidesToolLines_UntilAnswerArrives()
+        {
+            var turn = new ChatTurn
+            {
+                User = new ChatMessage("user", "u"),
+                Assistant = new ChatMessage("assistant", ""),
+                ToolStatusText = " >> Read[path=a.cs]",
+                ToolCallLines = " >> Grep[pattern=b]",
+                ReasoningText = "先想一下",
+                Streaming = true,
+                ThinkingExpanded = true
+            };
+            var item = new ChatFlowItem(turn, ChatFlowItemKind.Assistant);
+            Assert.Equal(string.Empty, item.Text);
+            Assert.False(item.ReserveBody);
+
+            // 模型正文出了一样填进正文
+            turn.AssistantText = "开始回答";
+            Assert.Equal("开始回答", item.Text);
+
+            turn.AssistantText = "";
+            turn.ThinkingExpanded = false;
+            Assert.Equal(" >> Read[path=a.cs]", item.Text);
+
+            // 折叠后工具收尾、正文还没出字：仍按旧规则给正文留一行高度
+            turn.ToolsFinished();
+            turn.ToolCallLines = "";
+            turn.ToolStepCount = 1;
+            Assert.Equal(string.Empty, item.Text);
+            Assert.True(item.ReserveBody);
         }
 
         [Fact]
