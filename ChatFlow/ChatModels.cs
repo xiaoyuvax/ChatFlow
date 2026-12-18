@@ -173,8 +173,13 @@ namespace ChatFlow
         [JsonIgnore]
         public int? RemoteIndex { get; set; }
 
+        /// <summary>本轮已完成的工具调用数（列表/账本/评测的「工具步」口径）。</summary>
         [JsonIgnore]
         public int ToolStepCount { get; set; }
+
+        /// <summary>本轮已开始的模型请求数（界面「一步」的口径，与折叠头「第 N 步」同源）。</summary>
+        [JsonIgnore]
+        public int ModelSteps { get; set; }
 
         /// <summary>思考区汇总：工具调用总耗时（毫秒）。</summary>
         [JsonIgnore]

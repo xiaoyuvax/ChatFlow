@@ -42,8 +42,9 @@ namespace ChatFlow.Tests
                 Assert.True(txt.Top > fld.Top, "正文必须位于折叠头之下（修复点：正文曾停留在顶部盖住折叠头）");
                 Assert.True(measured > 60, $"测量高度应包含折叠头（实测 {measured}）");
 
-                // 折叠头汇总：步数与总耗时（本次任务汇总数据 ↗ 行内可见）
-                Assert.Contains("2 步", fld.Text);
+                // 折叠头汇总：模型步数与总耗时（本次任务汇总数据 ↗ 行内可见）；
+                // 旧数据没有 ModelSteps 时退回工具步，这里没给 ModelSteps 所以仍按 2 计
+                Assert.Contains("2 模型步", fld.Text);
                 Assert.Contains("352ms", fld.Text);
             }
             finally

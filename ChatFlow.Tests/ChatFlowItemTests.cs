@@ -13,10 +13,12 @@ namespace ChatFlow.Tests
                 Assistant = new ChatMessage("assistant", "答"),
                 ToolTraceText = "» #1 app_status() → 成功 · 12ms",
                 ToolStepCount = 7,
+                ModelSteps = 4,
                 ToolTotalMs = 12300
             };
             var item = new ChatFlowItem(turn, ChatFlowItemKind.Assistant);
-            Assert.Equal("思考与工具过程 · 7 步 · 12.3s", item.ThinkingHeaderText);
+            // 折叠头与「工作中…」胶囊同口径：模型请求数，不是工具调用数
+            Assert.Equal("思考与工具过程 · 4 模型步 · 12.3s", item.ThinkingHeaderText);
         }
 
         [Fact]
@@ -29,7 +31,7 @@ namespace ChatFlow.Tests
                 ToolTotalMs = 0
             };
             var item = new ChatFlowItem(turn, ChatFlowItemKind.Assistant);
-            Assert.Equal("思考与工具过程 · 3 步", item.ThinkingHeaderText);
+            Assert.Equal("思考与工具过程 · 3 模型步", item.ThinkingHeaderText);
         }
 
         [Fact]
@@ -228,7 +230,7 @@ namespace ChatFlow.Tests
             var first = new ChatFlowItem(turn, ChatFlowItemKind.Assistant) { Phase = 0 };
             Assert.Equal("正文一", first.Text);
             Assert.Equal("想一", first.ThinkingText);
-            Assert.Equal("思考与工具过程 · 7 步", first.ThinkingHeaderText);   // 首段沿用整轮统计
+            Assert.Equal("思考与工具过程 · 7 模型步", first.ThinkingHeaderText);   // 首段沿用整轮统计
 
             var second = new ChatFlowItem(turn, ChatFlowItemKind.Assistant) { Phase = 1 };
             Assert.Equal("正文二", second.Text);

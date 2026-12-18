@@ -3063,7 +3063,9 @@ public sealed class ChatLinkClickedEventArgs : EventArgs
                     string phasePreview = FirstLine(ThinkingText);
                     return phasePreview == null ? title : $"{title} · {phasePreview}";
                 }
-                string stats = Turn.ToolStepCount > 0 ? $" · {Turn.ToolStepCount} 步" : "";
+                // 与「工作中…」胶囊、按步分段的「第 N 步」同口径：模型请求数；旧数据没有该字段才退回工具步
+                int modelSteps = Turn.ModelSteps > 0 ? Turn.ModelSteps : Turn.ToolStepCount;
+                string stats = modelSteps > 0 ? $" · {modelSteps} 模型步" : "";
                 if (Turn.ToolTotalMs > 0) stats += $" · {FormatDuration(Turn.ToolTotalMs)}";
                 if (stats.Length > 0) return title + stats;
                 string preview = FirstLine(ThinkingText);
