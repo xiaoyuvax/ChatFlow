@@ -459,6 +459,8 @@ namespace ChatFlow
             var styles = ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint;
             if (!DisableOwnDoubleBuffer) styles |= ControlStyles.OptimizedDoubleBuffer;   // 开/关自身双缓冲，供 WS_EX_COMPOSITED 场景实验
             SetStyle(styles, true);
+            // 本控件不设 WS_EX_COMPOSITED（曾常驻，2026-12-19 去掉）：宿主窗口已关合成后它仍让整块聊天区走离屏缓冲，
+            // 深色主题下未初始化的那一帧就是背景闪白。行复用/移动的抖动改由自身双缓冲 + 上面 AllPaintingInWmPaint 承担。
             // 不要 ResizeRedraw：它让每个像素的 resize 都把整个聊天区重画一遍，
             // 2750x1290 的双缓冲位图就是 35MB/帧，拖动直接卡死。露出/收起的那一条由系统自己失效重画。
             BackColor = ChatTheme.Current?.Back ?? Color.WhiteSmoke;
@@ -784,18 +786,6 @@ namespace ChatFlow
             if (disposing) flashPulse.Dispose();
             if (disposing) jumpHoverPoll.Dispose();   // 悬停菜单的轮询：控件销毁就停
             base.Dispose(disposing);
-        }
-
-        /// <summary>WS_EX_COMPOSITED：把子行控件合成到离屏缓冲再整块贴出，
-        /// 消除虚拟化行“释放/复用/移动”时子控件重绘造成的闪烁（含影响其它窗体的刷新风暴）。</summary>
-        protected override CreateParams CreateParams
-        {
-            get
-            {
-                var cp = base.CreateParams;
-                cp.ExStyle |= 0x02000000; // WS_EX_COMPOSITED
-                return cp;
-            }
         }
 
         #region 数据绑定
