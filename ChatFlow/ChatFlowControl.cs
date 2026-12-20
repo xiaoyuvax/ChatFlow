@@ -18,6 +18,7 @@ namespace ChatFlow
         private readonly List<ChatLink> links = [];
         private readonly Dictionary<ChatFlowItem, ChatLinkRow> linkRows = [];
         private readonly Dictionary<ChatFlowItem, ChatThinkingRow> thinkingRows = [];
+        private readonly Dictionary<ChatFlowItem, ChatImageRowControl> pictureRows = [];
         private string expandedSurveyId;
         private readonly Dictionary<ChatFlowItem, int> heightCache = [];
         /// <summary>上次重建时各条目的正文快照：下次重建据此判断旧高度还能不能沿用（内容变了的条目必须重估）。</summary>
@@ -34,6 +35,7 @@ namespace ChatFlow
         private readonly List<ChatCardRow> cardPool = [];
         private readonly List<ChatLinkRow> linkPool = [];
         private readonly List<ChatThinkingRow> thinkingPool = [];
+        private readonly List<ChatImageRowControl> picturePool = [];
         /// <summary>当前显示操作按钮的行（悬停中的问答对末尾行；鼠标在用户行上也归到它）。</summary>
         private ChatMessageRow actionRow;
         private readonly VScrollBar vbar = new();
@@ -111,6 +113,9 @@ namespace ChatFlow
 
         /// <summary>真实任务评测（§6.3）：点击轮次 gutter 的马形图标后触发；宿主按轮次打开浮窗。</summary>
         public event EventHandler<ChatEvalTagClickedEventArgs> EvalTagClicked;
+
+        /// <summary>点击正文区图片行里的图片：宿主打开预览窗。</summary>
+        public event EventHandler<ChatImagePreviewEventArgs> ImagePreviewRequested;
 
         /// <summary>请求撤回一个问答对（宿主负责删除回话并撤销文件修改）。</summary>
         public event EventHandler<ChatFlowActionEventArgs> UndoRequested;
@@ -1080,6 +1085,16 @@ namespace ChatFlow
                         }
                         else lastMessage = AddAssistantPiece(turn, -1) ?? lastMessage;
                     }
+                    if (turn.ImageRows != null)
+                    {
+                        foreach (var imageRow in turn.ImageRows)
+                        {
+                            if (imageRow?.Paths == null || imageRow.Paths.Count == 0) continue;
+                            var picture = new ChatFlowItem(turn, ChatFlowItemKind.Picture) { ImageRow = imageRow };
+                            items.Add(picture);
+                            lastMessage = picture;
+                        }
+                    }
                     if (lastMessage != null) lastMessage.IsPairEnd = true;
                     // 没有步锚点的宿主消息（上下文压缩摘要 / 旧记录 / 按轮分段）仍放在整轮答复之后：
                     // 压缩摘要要落在被压缩的内容下方
@@ -1459,6 +1474,13 @@ namespace ChatFlow
                 heightCache[item] = cardH;
                 return cardH;
             }
+            if (item.Kind == ChatFlowItemKind.Picture)
+            {
+                if (heightCache.TryGetValue(item, out int picH)) return picH;
+                picH = ChatImageRowControl.MeasureHeight(item.ImageRow, RowTextWidth, DeviceDpi);
+                heightCache[item] = picH;
+                return picH;
+            }
             if (heightCache.TryGetValue(item, out int h)) return h;
             // 粗估：按字符宽度与文本长度推算行数（CJK 宽字符按 2 计），仅用于定位可见范围；
             // 真实高度在行实例化（Bind 返回测量值）后写入缓存。
@@ -1804,6 +1826,14 @@ namespace ChatFlow
                         RecycleOverlay(thinking, thinkingPool);
                     }
                 }
+                foreach (var (item, picture) in pictureRows.ToArray())
+                {
+                    if (!itemIndex.TryGetValue(item, out int idx) || idx < first || idx > last)
+                    {
+                        pictureRows.Remove(item);
+                        RecycleOverlay(picture, picturePool);
+                    }
+                }
 
                 int y = prefixSum[first];
                 int rowWidth = vbar.Visible ? Width - vbar.Width : Width;
@@ -1866,6 +1896,36 @@ namespace ChatFlow
                         int inset = (int)Math.Round(12 * DeviceDpi / 96.0);
                         card.SetBounds(inset, y - viewTop, Math.Max(40, rowWidth - inset * 2), prefixSum[i + 1] - prefixSum[i]);
                         card.BringToFront();
+                        y = prefixSum[i + 1];
+                        continue;
+                    }
+                    if (item.Kind == ChatFlowItemKind.Picture)
+                    {
+                        if (!pictureRows.TryGetValue(item, out var picture))
+                        {
+                            picture = TakePooled(picturePool);
+                            if (picture == null)
+                            {
+                                picture = new ChatImageRowControl { Visible = true };
+                                // 控件会被池化复用：点击时按控件当前的 OwnerItem/Row 回传，
+                                // 不能捕获创建时那个 item（复用后它属于别的轮，预览会显示旧图）。
+                                picture.ImageClicked += (index, bounds) =>
+                                    ImagePreviewRequested?.Invoke(this,
+                                        new ChatImagePreviewEventArgs(picture.OwnerItem, picture.Row, index, bounds));
+                                Controls.Add(picture);
+                            }
+                            pictureRows[item] = picture;
+                        }
+                        picture.OwnerItem = item;
+                        int measuredPicture = picture.Bind(item.ImageRow, rowWidth);
+                        if (measuredPicture != cached)
+                        {
+                            heightCache[item] = measuredPicture;
+                            measuredItems.Add(item);
+                            corrected = true;
+                        }
+                        picture.SetBounds(0, y - viewTop, rowWidth, prefixSum[i + 1] - prefixSum[i]);
+                        picture.BringToFront();
                         y = prefixSum[i + 1];
                         continue;
                     }
@@ -1989,6 +2049,7 @@ namespace ChatFlow
             foreach (var (item, row) in linkRows.ToArray()) { linkRows.Remove(item); RecycleOverlay(row, linkPool); }
             foreach (var (item, row) in cardRows.ToArray()) { cardRows.Remove(item); RecycleOverlay(row, cardPool); }
             foreach (var (item, row) in thinkingRows.ToArray()) { thinkingRows.Remove(item); RecycleOverlay(row, thinkingPool); }
+            foreach (var (item, row) in pictureRows.ToArray()) { pictureRows.Remove(item); RecycleOverlay(row, picturePool); }
         }
 
         /// <summary>离屏浮层：藏起来并放回控件池，下次需要时复用同一个控件（不新建、不 Dispose）。</summary>
@@ -2862,6 +2923,8 @@ namespace ChatFlow
         Link,
         /// <summary>末尾的「思考中…」动画行（仅执行进行中出现，不承载消息内容）。</summary>
         Thinking,
+        /// <summary>正文区的图片行（网格缩略图）。</summary>
+        Picture,
     }
 
     /// <summary>聊天区内可点击链接被点击的事件参数（条目 + 种类 + 目标文本）。</summary>
@@ -2971,6 +3034,7 @@ public sealed class ChatLinkClickedEventArgs : EventArgs
         internal bool IsContinuation { get; set; }
         public ChatSurvey Survey { get; init; }
         public ChatLink Link { get; init; }
+        public ChatImageRow ImageRow { get; init; }
         public bool IsUser => Kind == ChatFlowItemKind.User;
 
         /// <summary>协作提示（agent 自动插入的仿用户消息）：只留一行标题，全文折叠在思考区里，界面用淡黄底区分。</summary>
@@ -2996,7 +3060,7 @@ public sealed class ChatLinkClickedEventArgs : EventArgs
         {
             get
             {
-                if (Kind == ChatFlowItemKind.Thinking) return string.Empty;
+                if (Kind == ChatFlowItemKind.Thinking || Kind == ChatFlowItemKind.Picture) return string.Empty;
                 if (TextOverride != null) return TextOverride;
                 // 协作提示没有正文：正文区留空，只显示折叠头那行标题，详情点开再看
                 if (IsUser && Notice) return string.Empty;
@@ -3035,7 +3099,7 @@ public sealed class ChatLinkClickedEventArgs : EventArgs
             get
             {
                 if (IsUser && Notice) return Turn.UserText;   // 协作提示：全文进折叠区
-                if (IsUser || Kind == ChatFlowItemKind.Thinking) return null;
+                if (IsUser || Kind == ChatFlowItemKind.Thinking || Kind == ChatFlowItemKind.Picture) return null;
                 if (ThinkingOverride != null) return ThinkingOverride;
                 if (IsContinuation) return null;
                 if (Phase >= 0)

@@ -34,6 +34,20 @@ namespace ChatFlow
         public int? Step { get; set; }
     }
 
+    /// <summary>正文区的一组图片行：支持多图网格预览，点击打开大图预览窗。</summary>
+    public sealed class ChatImageRow
+    {
+        public List<string> Paths { get; set; } = [];
+
+        /// <summary>模型指定的行数（0 = 自动布局）。</summary>
+        public int Rows { get; set; }
+
+        /// <summary>模型指定的列数（0 = 自动布局）。</summary>
+        public int Cols { get; set; }
+
+        public string Caption { get; set; } = "";
+    }
+
     /// <summary>
     /// 一次问答回话（用户消息 + 助手回复），配对选中/删除等操作以此为原子单位。
     /// 助手正文之外的辅助文本（推理过程、工具调用轨迹）进入 Thinking 区：
@@ -248,6 +262,10 @@ namespace ChatFlow
         /// <summary>是否有思考区内容（决定折叠头是否显示）。</summary>
         [JsonIgnore]
         public bool HasThinking => !string.IsNullOrEmpty(ReasoningText) || !string.IsNullOrEmpty(ToolTraceText);
+
+        /// <summary>正文区的图片行（按顺序排在助手正文之后）。</summary>
+        [JsonIgnore]
+        public List<ChatImageRow> ImageRows { get; set; } = [];
 
         /// <summary>本回话用户消息携带的附件（文件名→字节）。</summary>
         [JsonIgnore]
