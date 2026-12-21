@@ -33,6 +33,7 @@ namespace ChatFlow
         private readonly List<Rectangle> _cells = [];
         private ChatImageRow _row;
         private int _cellW, _cellH, _gap, _inset, _top, _captionH, _cols, _rows;
+        private int _boundWidth = -1, _boundDpi = -1, _measured;
 
         public event Action<int, Rectangle> ImageClicked;
 
@@ -98,12 +99,19 @@ namespace ChatFlow
 
         public int Bind(ChatImageRow row, int width)
         {
+            // 滚动每变一次值就整屏重排一次，Bind 会被反复调用：行与宽度都没变就沿用上次的缩略图与高度，
+            // 否则每一帧都重新解码一遍磁盘上的原图（拖动卡顿的主因）。
+            if (ReferenceEquals(_row, row) && _boundWidth == width && _boundDpi == DeviceDpi)
+                return _measured;
             _row = row;
+            _boundWidth = width;
+            _boundDpi = DeviceDpi;
             DisposeThumbs();
             _cells.Clear();
             if (row?.Paths == null || row.Paths.Count == 0)
             {
                 _rows = _cols = 0;
+                _measured = 0;
                 return 0;
             }
             _inset = S(InsetDip);
@@ -124,14 +132,19 @@ namespace ChatFlow
                 _cells.Add(new Rectangle(_inset + c * (_cellW + _gap), y + r * (_cellH + _gap), _cellW, _cellH));
                 _thumbs.Add(LoadThumb(row.Paths[i], _cellW, _cellH));
             }
-            return MeasureHeight(row, width, DeviceDpi);
+            _measured = MeasureHeight(row, width, DeviceDpi);
+            return _measured;
         }
 
-        private static Bitmap LoadThumb(string path, int cellW, int cellH)
+        /// <summary>本控件从磁盘解码缩略图的次数（重绑复用是否生效的观测点）。</summary>
+        internal int ThumbLoads { get; private set; }
+
+        private Bitmap LoadThumb(string path, int cellW, int cellH)
         {
             try
             {
                 if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
+                ThumbLoads++;
                 using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
                 using var source = Image.FromStream(stream, useEmbeddedColorManagement: false, validateImageData: false);
                 var size = Fit(source.Width, source.Height, Math.Max(1, cellW), Math.Max(1, cellH));

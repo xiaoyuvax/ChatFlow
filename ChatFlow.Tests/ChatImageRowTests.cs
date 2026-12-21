@@ -45,6 +45,32 @@ namespace ChatFlow.Tests
         }
 
         [StaFact]
+        public void Bind_SameRowAndWidth_ReusesThumbs_AndRebindsOnWidthChange()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "chatflow-img-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                string file = Path.Combine(dir, "a.png");
+                using (var bmp = new Bitmap(32, 32)) bmp.Save(file);
+                var row = new ChatImageRow { Paths = { file } };
+
+                using var control = new ChatImageRowControl();
+                int h1 = control.Bind(row, 600);
+                Assert.Equal(1, control.ThumbLoads);
+                Assert.Equal(h1, control.Bind(row, 600));
+                Assert.Equal(1, control.ThumbLoads);
+
+                Assert.NotEqual(h1, control.Bind(row, 200));
+                Assert.Equal(2, control.ThumbLoads);
+            }
+            finally
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+        }
+
+        [StaFact]
         public void Bind_UpdatesRowForPooledReuse()
         {
             using var control = new ChatImageRowControl();
