@@ -77,6 +77,7 @@ namespace ChatFlow
         private bool _mdReady;                    // 判定时的 MarkdownReady（滚动暂停会翻转 useMarkdown）
         private bool _mdFailed;                   // 失败说明等强制纯文本的标记
         private bool _mdUser;                     // 判定时的用户/助手身份（用户消息永不渲 markdown）
+        private bool _mdEnabled;
         private bool _mdUseMarkdown;
 #if NET8_0_OR_GREATER
         private List<(bool IsCode, string Content, string Lang)> _mdSegments;
@@ -103,16 +104,18 @@ namespace ChatFlow
         /// <summary>findings 编号链接悬停时查不到详情的兜底提示。</summary>
         private const string FindingLinkFallbackTip = "点击打开记忆账本";
 
-        /// <summary>会话 id / findings 编号链接悬停：宿主按目标查详情并显示在浮层里（查不到只显示兜底文案）。</summary>
+        /// <summary>会话 id / findings 编号 / URL / 文件路径链接悬停：宿主按目标查详情并显示在浮层里（查不到只显示兜底文案）。</summary>
         private void ShowSessionLinkTip(Control source, ChatTextStyler.ChatLinkKind kind, string target, Point screen)
         {
             string text = kind switch
             {
                 ChatTextStyler.ChatLinkKind.Session => owner.SessionTitle?.Invoke(target) ?? "",
                 ChatTextStyler.ChatLinkKind.Finding => owner.FindingTip?.Invoke(target) ?? "",
-                _ => null,
+                // 路径/URL 没有宿主详情：直接把识别出的目标显示出来（markdown 散文块不给链接加下划线，
+                // 看不出可点击范围到哪，悬停即可确认边界）
+                _ => target,
             };
-            if (text == null) return;
+            if (string.IsNullOrEmpty(text)) return;
             if (string.IsNullOrWhiteSpace(text))
                 text = kind == ChatTextStyler.ChatLinkKind.Finding ? FindingLinkFallbackTip : SessionLinkFallbackTip;
             tableTip.Show(text, source, source.PointToClient(screen), 3000);
@@ -398,7 +401,8 @@ namespace ChatFlow
                               && _mdStreaming == item.Turn.Streaming
                               && _mdReady == owner.MarkdownReady
                               && _mdFailed == failed
-                              && _mdUser == item.IsUser;
+                              && _mdUser == item.IsUser
+                              && _mdEnabled == ChatMarkdown.Enabled;
             bool useMarkdown = false;
             if (!mdCacheHit)
             {
@@ -407,6 +411,7 @@ namespace ChatFlow
                 _mdReady = owner.MarkdownReady;
                 _mdFailed = failed;
                 _mdUser = item.IsUser;
+                _mdEnabled = ChatMarkdown.Enabled;
 #if NET8_0_OR_GREATER
                 // 用户自己输入的内容永远按原文显示（markdown 字符原样保留），只有助手正文才渲染 markdown
                 useMarkdown = _mdUseMarkdown = !failed && !item.IsUser && owner.MarkdownReady
@@ -1815,8 +1820,7 @@ namespace ChatFlow
             {
                 var place = PointToPlace(at);
                 foreach (var link in links)
-                    if (link.Kind is MarkdownLinkKind.Session or MarkdownLinkKind.Finding
-                        && place.iLine == link.Line && place.iChar >= link.Start && place.iChar < link.Start + link.Length)
+                    if (place.iLine == link.Line && place.iChar >= link.Start && place.iChar < link.Start + link.Length)
                     {
                         hit = link;
                         break;
@@ -1941,9 +1945,58 @@ namespace ChatFlow
             base.OnPaint(e);
         }
 
-        /// <summary>当前渲染文本中的可点击链接（按纯文本偏移，与 GetCharIndexFromPosition 同坐标系）。</summary>
+        /// <summary>当前渲染文本中的可点击链接（按纯文本偏移，与 GetCharIndexFromPosition 同坐标系）。
+        /// markdown 渲染把行内代码的格式符去掉了，只剩代码底色可作边界：链接起始落在代码底上时
+        /// 收边到代码片段末尾，后面的散文不算进目标（「`C:\a\b.exe` v1.0」不该点出带 v1.0 的路径）。</summary>
         private List<ChatTextStyler.ChatLink> LinkSpans
-            => linkSpans ??= LooksLikeLink(Text) ? ChatTextStyler.CollectLinks(Text, SessionMention) : [];
+        {
+            get
+            {
+                if (linkSpans != null) return linkSpans;
+                var links = ClampToInlineCode(LooksLikeLink(Text) ? ChatTextStyler.CollectLinks(Text, SessionMention) : []);
+                // 句柄还没建时拿不到字符底色，结果不缓存（等真正命中测试/上色时再算）
+                if (IsHandleCreated) linkSpans = links;
+                return links;
+            }
+        }
+
+        private List<ChatTextStyler.ChatLink> ClampToInlineCode(List<ChatTextStyler.ChatLink> links)
+        {
+            if (links.Count == 0 || TextLength == 0 || !IsHandleCreated) return links;
+            int selStart = SelectionStart, selLength = SelectionLength;
+            try
+            {
+                var result = new List<ChatTextStyler.ChatLink>(links.Count);
+                foreach (var link in links)
+                {
+                    int len = link.Length;
+                    string target = link.Target;
+                    if (link.Start >= 0 && link.Start < TextLength && len > 0 && IsCodeChipChar(link.Start))
+                    {
+                        int runEnd = link.Start;
+                        int limit = Math.Min(TextLength, link.Start + len);
+                        while (runEnd < limit && IsCodeChipChar(runEnd)) runEnd++;
+                        if (runEnd > link.Start && runEnd < link.Start + len)
+                        {
+                            len = runEnd - link.Start;
+                            if (target != null && target.Length >= len) target = target.Substring(0, len);
+                        }
+                    }
+                    result.Add(link with { Length = len, Target = target });
+                }
+                return result;
+            }
+            finally
+            {
+                Select(selStart, selLength);
+            }
+        }
+
+        private bool IsCodeChipChar(int index)
+        {
+            Select(index, 1);
+            return SelectionBackColor.ToArgb() != BackColor.ToArgb();
+        }
 
         /// <summary>@会话标题 → 会话 id（查不到返回 null）：会话标题只有宿主知道，换了解析器要重新扫链接。</summary>
         public Func<string, string> SessionMention
@@ -2036,12 +2089,11 @@ namespace ChatFlow
             bool overLink = link != null;
             if ((Cursor == Cursors.Hand) != overLink)
                 Cursor = overLink ? Cursors.Hand : plainCursor;
-            string target = link?.Kind is ChatTextStyler.ChatLinkKind.Session or ChatTextStyler.ChatLinkKind.Finding
-                ? link.Value.Kind + "|" + link.Value.Target
-                : null;
+            // 所有链接都出提示（URL / 路径显示识别出的目标，会话/findings 由宿主查详情）
+            string target = link != null ? link.Value.Kind + "|" + link.Value.Target : null;
             if (target == sessionHoverTarget) return;
             sessionHoverTarget = target;
-            if (link != null && target != null) LinkHovered?.Invoke(link.Value.Kind, link.Value.Target, PointToScreen(e.Location));
+            if (link != null) LinkHovered?.Invoke(link.Value.Kind, link.Value.Target, PointToScreen(e.Location));
             else LinkLeft?.Invoke();
         }
 

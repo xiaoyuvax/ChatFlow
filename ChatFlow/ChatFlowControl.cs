@@ -99,6 +99,30 @@ namespace ChatFlow
             set => ChatMarkdown.MaxChars = value > 0 ? value : 3000;
         }
 
+        public static bool MarkdownEnabled
+        {
+            get => ChatMarkdown.Enabled;
+            set
+            {
+                if (ChatMarkdown.Enabled == value) return;
+                ChatMarkdown.Enabled = value;
+                MarkdownModeChanged?.Invoke();
+            }
+        }
+
+        private static event Action MarkdownModeChanged;
+
+        private void OnMarkdownModeChanged()
+        {
+            if (IsDisposed) return;
+            markdownPump.Stop();
+            markdownDelay.Stop();
+            lastUpgraded = null;
+            if (items.Count == 0) return;
+            ClearHeights();
+            RebuildItems();
+        }
+
         /// <summary>选中回话数量变化时触发（用于外部刷新命令可用状态等）。</summary>
         public event EventHandler SelectionChanged;
 
@@ -513,6 +537,7 @@ namespace ChatFlow
             markdownPump.Tick += (_, _) => UpgradeMarkdownRows();
 
             ChatTheme.Changed += OnAppThemeChanged;
+            MarkdownModeChanged += OnMarkdownModeChanged;
         }
 
         private readonly ToolTip jumpTip = new();
@@ -783,6 +808,7 @@ namespace ChatFlow
         protected override void Dispose(bool disposing)
         {
             if (disposing) ChatTheme.Changed -= OnAppThemeChanged;
+            if (disposing) MarkdownModeChanged -= OnMarkdownModeChanged;
             if (disposing) HideToolPopup();
             if (disposing) { markdownDelay.Dispose(); markdownPump.Dispose(); }
             if (disposing) scrollDragIdle.Dispose();

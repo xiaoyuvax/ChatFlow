@@ -83,6 +83,36 @@ namespace ChatFlow.Tests
             }
         }
 
+        [StaFact]
+        public void MarkdownDisabled_RebindsExistingRowsToPlainTextBox()
+        {
+            using var flow = new ChatFlowControl();
+            using var host = new Form { Size = new Size(900, 500) };
+            host.Controls.Add(flow);
+            flow.Dock = DockStyle.Fill;
+            host.Show();
+            bool old = ChatFlowControl.MarkdownEnabled;
+            try
+            {
+                var row = BindSingle(flow, "## 标题\n\n正文 **加粗**");
+                Assert.NotNull(row);
+                Assert.True(row.IsMarkdownRendered);
+
+                ChatFlowControl.MarkdownEnabled = false;
+                row = AssistantRow(flow);
+                Assert.NotNull(row);
+                Assert.False(row.IsMarkdownRendered);
+                Assert.True(row.BodyBox.Visible);
+                Assert.False(ChatMarkdown.UseMarkdown("## 标题\n\n正文 **加粗**", false));
+            }
+            finally
+            {
+                ChatFlowControl.MarkdownEnabled = old;
+                host.Hide();
+                host.Dispose();
+            }
+        }
+
         /// <summary>思维链走 FCTB（时间线默认展开、可折叠），只有答复正文用 MarkdownTextBox。</summary>
         [StaFact]
         public void TimelineThinking_IsCollapsedFctb_AndOnlyAnswerIsMarkdown()

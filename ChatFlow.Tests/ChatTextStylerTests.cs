@@ -589,6 +589,25 @@ namespace ChatFlow.Tests
         }
 
         [Fact]
+        public void CollectLinks_FilePathEndsAtFileName_ProseWithVersionAfterItExcluded()
+        {
+            // 用户反馈现场：文件路径后跟「 — FileVersion 1.0.61.0」，后半段不是路径的一部分
+            var link = Assert.Single(ChatTextStyler.CollectLinks(
+                @"已发布产物：J:\MY GOD\VeniceMan.exe — FileVersion 1.0.61.0，写入时间 2026-12-22。"));
+            Assert.Equal(ChatTextStyler.ChatLinkKind.File, link.Kind);
+            Assert.Equal(@"J:\MY GOD\VeniceMan.exe", link.Target);
+        }
+
+        [Fact]
+        public void CollectLinks_TwoPathsSeparatedBySpace_KeptWhole()
+        {
+            var links = ChatTextStyler.CollectLinks(@"对比 C:\a\x.exe C:\b\y.txt 两个产物");
+            Assert.Equal(2, links.Count);
+            Assert.Equal(@"C:\a\x.exe", links[0].Target);
+            Assert.Equal(@"C:\b\y.txt", links[1].Target);
+        }
+
+        [Fact]
         public void CollectLinks_NonImagePath_IsFileLink()
         {
             var link = Assert.Single(ChatTextStyler.CollectLinks("配置文件 J:/story/x.json 已更新"));

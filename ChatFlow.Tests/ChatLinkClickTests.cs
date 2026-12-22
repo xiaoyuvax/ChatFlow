@@ -406,6 +406,67 @@ namespace ChatFlow.Tests
             }
         }
 
+        /// <summary>行内代码是 markdown 的格式边界：代码片段里的路径/URL 收边到片段末尾，后面的散文不进目标。</summary>
+        [StaFact]
+        public void MarkdownBox_LinkInsideInlineCode_ClampedToCodeChip()
+        {
+            using var md = new MarkdownRowTextBox();
+            var host = new Form { Size = new Size(900, 400) };
+            host.Controls.Add(md);
+            host.Show();
+            try
+            {
+                md.SetMarkdown("已生成 `C:\\a\\b.exe` v1.0 文件，另有说明文字凑够 markdown 渲染。\n\n- 第一条若干文字补充长度\n- 第二条确保走 markdown 渲染分支");
+                (string kind, string target) fired = default;
+                md.LinkClicked += (k, t) => fired = (k.ToString(), t);
+
+                int at = md.Text.IndexOf("C:\\a\\b.exe", StringComparison.Ordinal);
+                Assert.True(at >= 0, $"Markdown 渲染后的纯文本里找不到路径：{md.Text}");
+                ClickAt(md, md.GetPositionFromCharIndex(at + 3));
+
+                Assert.Equal("File", fired.kind);
+                Assert.Equal("C:\\a\\b.exe", fired.target);
+            }
+            finally
+            {
+                host.Hide();
+                host.Dispose();
+            }
+        }
+
+        /// <summary>markdown 散文块不给链接加下划线：URL / 路径悬停要出提示（宿主把识别出的目标显示出来）。</summary>
+        [StaFact]
+        public void MarkdownBox_HoverOnUrl_RaisesLinkHoveredWithTarget()
+        {
+            using var md = new MarkdownRowTextBox();
+            var host = new Form { Size = new Size(900, 400) };
+            host.Controls.Add(md);
+            host.Show();
+            try
+            {
+                md.SetMarkdown("页面在 https://example.com/doc 上，另有说明文字凑够 markdown 渲染。\n\n- 第一条若干文字补充长度\n- 第二条确保走 markdown 渲染分支");
+                (string kind, string target) hovered = default;
+                int left = 0;
+                md.LinkHovered += (k, t, _) => hovered = (k.ToString(), t);
+                md.LinkLeft += () => left++;
+
+                int at = md.Text.IndexOf("https://example.com/doc", StringComparison.Ordinal);
+                Assert.True(at >= 0, $"Markdown 渲染后的纯文本里找不到 URL：{md.Text}");
+                var pt = md.GetPositionFromCharIndex(at + 5);
+                var onMove = typeof(MarkdownRowTextBox).GetMethod("OnMouseMove", BindingFlags.NonPublic | BindingFlags.Instance)!;
+                onMove.Invoke(md, [new WF.MouseEventArgs(WF.MouseButtons.None, 0, pt.X, pt.Y, 0)]);
+
+                Assert.Equal("Url", hovered.kind);
+                Assert.Equal("https://example.com/doc", hovered.target);
+                Assert.Equal(0, left);
+            }
+            finally
+            {
+                host.Hide();
+                host.Dispose();
+            }
+        }
+
         private static void ClickAt(MarkdownRowTextBox box, Point at)
         {
             var onClick = typeof(MarkdownRowTextBox).GetMethod(

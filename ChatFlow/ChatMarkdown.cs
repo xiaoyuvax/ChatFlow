@@ -184,6 +184,8 @@ namespace ChatFlow
         /// </summary>
         internal static int MaxChars { get; set; } = 3000;
 
+        public static bool Enabled { get; set; } = true;
+
         /// <summary>UseMarkdown 判定次数（仅测试断言缓存命中用；生产只读）。</summary>
         internal static long DecisionCount;
 
@@ -214,7 +216,7 @@ namespace ChatFlow
         {
             DecisionCount++;
             segments = null;
-            if (streaming || string.IsNullOrEmpty(text) || text.Length > MaxChars) return false;
+            if (!Enabled || streaming || string.IsNullOrEmpty(text) || text.Length > MaxChars) return false;
             if (IsToolFlash(text)) return false;
             if (!IsMarkdown(text)) return false;
             segments = SplitSegments(text);
