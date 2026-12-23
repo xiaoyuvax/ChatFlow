@@ -10,6 +10,33 @@ namespace ChatFlow.Tests
     public class ChatMarkdownThemeTests
     {
         [StaFact]
+        public void RenderRtfAsync_matches_sync_set_markdown_output()
+        {
+            const string md = "# 标题\n\n**粗体** 与 `code` 行内\n\n```cs\nvar x = 1;\n```\n\n- 一\n- 二";
+            using var box = new CDS.Markdown.MarkdownTextBox { Font = new Font("Microsoft YaHei UI", 9F) };
+            box.SetMarkdown(md);
+            string sync = ChatMarkdown.RecolorRtf(box.Rtf, Color.FromArgb(31, 31, 31));
+
+            // 不用 await：StaFact 的 STA 线程上 await 续体依赖同步上下文泵，测试里会卡住；
+            // 后台线程不碰 UI 线程，Wait 是安全的。
+            var task = ChatMarkdown.RenderRtfAsync(md, box.Font, box.ForeColor, box.BackColor, Color.FromArgb(31, 31, 31));
+            Assert.True(task.Wait(TimeSpan.FromSeconds(10)), "后台渲染超时");
+            string bg = task.Result;
+
+            Assert.Equal(sync, bg);
+            Assert.Contains("标题", box.Text);
+        }
+
+        [Fact]
+        public void RecolorRtf_is_noop_on_light_page_or_without_code_chip()
+        {
+            const string rtf = @"{\rtf1\red240\green240\blue240 x}";
+            Assert.Same(rtf, ChatMarkdown.RecolorRtf(rtf, Color.White));
+            const string plain = @"{\rtf1\red1\green2\blue3 x}";
+            Assert.Same(plain, ChatMarkdown.RecolorRtf(plain, Color.FromArgb(31, 31, 31)));
+        }
+
+        [StaFact]
         public void DarkTheme_RepaintsProseAndCodeChip()
         {
             using var flow = new ChatFlowControl();

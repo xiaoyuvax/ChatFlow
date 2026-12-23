@@ -280,14 +280,74 @@ namespace ChatFlow
         /// </summary>
         public static void RecolorCodeChip(CDS.Markdown.MarkdownTextBox box, Color pageBack)
         {
-            if (box == null || pageBack.GetBrightness() >= 0.5f) return;
-            Color chip = ChatTheme.Current?.Control is { } c && c.GetBrightness() < 0.5f
+            if (box == null) return;
+            string rtf = box.Rtf;
+            string replaced = RecolorRtf(rtf, pageBack);
+            if (!ReferenceEquals(replaced, rtf)) box.Rtf = replaced;
+        }
+
+        /// <summary>深色主题的代码底色：优先调色板 Control，否则内置深灰。</summary>
+        private static Color CodeChipColor()
+            => ChatTheme.Current?.Control is { } c && c.GetBrightness() < 0.5f
                 ? c
                 : Color.FromArgb(0x2B, 0x2B, 0x2B);
+
+        /// <summary>纯函数：浅灰代码底 → 主题代码底（浅色页面/没有该颜色表项原样返回；未命中返回同一引用）。</summary>
+        public static string RecolorRtf(string rtf, Color pageBack)
+        {
+            if (string.IsNullOrEmpty(rtf) || pageBack.GetBrightness() >= 0.5f) return rtf;
             const string builtin = @"\red240\green240\blue240";
-            string rtf = box.Rtf;
-            if (rtf.IndexOf(builtin, StringComparison.Ordinal) < 0) return;
-            box.Rtf = rtf.Replace(builtin, @"\red" + chip.R + @"\green" + chip.G + @"\blue" + chip.B);
+            if (rtf.IndexOf(builtin, StringComparison.Ordinal) < 0) return rtf;
+            Color chip = CodeChipColor();
+            return rtf.Replace(builtin, @"\red" + chip.R + @"\green" + chip.G + @"\blue" + chip.B);
+        }
+
+        /// <summary>
+        /// 后台 STA 线程预渲染 markdown 并一次产出最终 RTF（SetMarkdown 与深色代码底替换合并为一次）：
+        /// 实测 9532 字符的 README，UI 线程 SetMarkdown ≈0.96s，后台产 RTF 后 UI 线程只赋 <c>box.Rtf</c> 13–23ms。
+        /// UI 线程只保留赋值；渲染失败/取消时 Task 抛异常，调用方退回 UI 线程同步渲染。
+        /// </summary>
+        public static Task<string> RenderRtfAsync(string markdown, Font font, Color foreColor, Color backColor,
+            Color pageBack, CancellationToken ct = default)
+        {
+            string text = markdown ?? "";
+            // 字体在 UI 线程取好，后台线程自己重建一份（不跨线程共用 GDI 对象）
+            string family = font?.FontFamily.Name ?? SystemFonts.DefaultFont.FontFamily.Name;
+            float size = font?.SizeInPoints ?? SystemFonts.DefaultFont.SizeInPoints;
+            FontStyle style = font?.Style ?? FontStyle.Regular;
+
+            var tcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var thread = new Thread(() =>
+            {
+                try
+                {
+            using var box = new CDS.Markdown.MarkdownTextBox
+                    {
+                        TabStop = false,
+                        Font = new Font(family, size, style),
+                        ForeColor = foreColor,
+                        BackColor = backColor,
+                    };
+                    // 控件未建句柄时 Rtf/ForeColor 仍是控件属性，只在 STA 线程内使用（不跨线程碰 GDI）
+                    box.SetMarkdown(text);
+                    string rtf = RecolorRtf(box.Rtf, pageBack);
+                    tcs.TrySetResult(rtf);
+                }
+                catch (Exception ex)
+                {
+                    tcs.TrySetException(ex);
+                }
+            })
+            {
+                IsBackground = true,
+                Name = "OpenLoop.MarkdownRender",
+            };
+            thread.SetApartmentState(ApartmentState.STA);
+            CancellationTokenRegistration reg = default;
+            if (ct.CanBeCanceled) reg = ct.Register(() => tcs.TrySetCanceled(ct));
+            if (reg != default) _ = tcs.Task.ContinueWith(_ => reg.Dispose(), TaskScheduler.Default);
+            thread.Start();
+            return tcs.Task;
         }
 #endif
     }

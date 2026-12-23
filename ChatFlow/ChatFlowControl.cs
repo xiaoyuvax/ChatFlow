@@ -158,10 +158,6 @@ namespace ChatFlow
         [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
         public Func<string, string> SessionTitle { get; set; }
 
-        /// <summary>宿主注入：按 findings 账本编号（F-/V-/S-/M-xxxxxxxx）查详情文本，供编号链接悬停提示用；查不到返回 null/空。</summary>
-        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
-        public Func<string, string> FindingTip { get; set; }
-
         /// <summary>宿主注入：把 <c>@会话标题</c> 解析成会话 id，聊天正文里的 @标题 才是可点链接；
         /// 查不到（邮箱、不存在的会话）就不渲染成链接。会话标题只有宿主知道。</summary>
         [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]

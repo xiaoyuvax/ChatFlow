@@ -101,23 +101,20 @@ namespace ChatFlow
         /// <summary>会话 id 链接悬停时查不到标题的兜底提示。</summary>
         private const string SessionLinkFallbackTip = "点击打开会话";
 
-        /// <summary>findings 编号链接悬停时查不到详情的兜底提示。</summary>
-        private const string FindingLinkFallbackTip = "点击打开记忆账本";
-
-        /// <summary>会话 id / findings 编号 / URL / 文件路径链接悬停：宿主按目标查详情并显示在浮层里（查不到只显示兜底文案）。</summary>
+        /// <summary>会话 id / URL / 文件路径链接悬停：宿主按目标查详情并显示在浮层里（查不到只显示兜底文案）；findings 编号不弹浮层。</summary>
         private void ShowSessionLinkTip(Control source, ChatTextStyler.ChatLinkKind kind, string target, Point screen)
         {
+            if (kind == ChatTextStyler.ChatLinkKind.Finding) return;
             string text = kind switch
             {
                 ChatTextStyler.ChatLinkKind.Session => owner.SessionTitle?.Invoke(target) ?? "",
-                ChatTextStyler.ChatLinkKind.Finding => owner.FindingTip?.Invoke(target) ?? "",
                 // 路径/URL 没有宿主详情：直接把识别出的目标显示出来（markdown 散文块不给链接加下划线，
                 // 看不出可点击范围到哪，悬停即可确认边界）
                 _ => target,
             };
             if (string.IsNullOrEmpty(text)) return;
             if (string.IsNullOrWhiteSpace(text))
-                text = kind == ChatTextStyler.ChatLinkKind.Finding ? FindingLinkFallbackTip : SessionLinkFallbackTip;
+                text = SessionLinkFallbackTip;
             tableTip.Show(text, source, source.PointToClient(screen), 3000);
         }
 
