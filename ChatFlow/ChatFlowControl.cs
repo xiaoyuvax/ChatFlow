@@ -2601,7 +2601,8 @@ namespace ChatFlow
         /// 尺寸变大时把新露出的条带立刻按底色补上一遍。
         /// WS_EX_COMPOSITED 下这条带在合成缓冲里是未初始化像素（深色主题接近黑、浅色主题是一块脏色），
         /// 要等整块重绘完成才会被盖住——拖动窗口边缘时就能看到一条闪过的异色。
-        /// 这里只补「变大」的那两条（右/下），每像素代价是一条窄带而不是整屏，与不设 ResizeRedraw 的初衷一致。
+        /// 不能拿 CreateGraphics 直接写窗口 DC：那样绕过合成缓冲，缓冲里仍是未初始化像素（黑方块）。
+        /// 这里只标脏新露出的窄带并同步走一次 WM_PAINT，按条带面积绘制，与不设 ResizeRedraw 的初衷一致。
         /// </summary>
         private void FillExposedOnGrow(int fromW, int fromH)
         {
@@ -2609,23 +2610,17 @@ namespace ChatFlow
             if (size.Width <= 0 || size.Height <= 0) return;
             if (size.Width <= fromW && size.Height <= fromH) return;
             if (!IsHandleCreated || !Visible) return;
-            // 只用窗口 DC 把「变大新露出的那两条带」直接填成聊天底色，再标脏让正常 paint 补上
-            // 滚动条/浮动按钮等内容。不走双缓冲整块位图（2750x1290 那种 35MB/帧的分配正是
-            // 拖动卡死的原因），这里的代价就是条带面积，拖动边缘每像素也扛得住。
-            using var g = CreateGraphics();
-            using var back = new SolidBrush(BackColor);
             if (size.Width > fromW)
             {
                 int x = Math.Min(fromW, size.Width);
-                g.FillRectangle(back, x, 0, size.Width - x, size.Height);
                 Invalidate(new Rectangle(x, 0, size.Width - x, size.Height));
             }
             if (size.Height > fromH)
             {
                 int y = Math.Min(fromH, size.Height);
-                g.FillRectangle(back, 0, y, size.Width, size.Height - y);
                 Invalidate(new Rectangle(0, y, size.Width, size.Height - y));
             }
+            Update();
         }
 
         protected override void OnResize(EventArgs e)
