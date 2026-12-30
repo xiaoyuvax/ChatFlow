@@ -123,6 +123,40 @@ namespace ChatFlow.Tests
             Assert.True(manual > second, "无步号的压缩摘要应排在整轮答复之后");
         }
 
+        /// <summary>图片行按各自步锚点落到对应分段之后；无步号 / 旧记录排在整轮末尾。</summary>
+        [StaFact]
+        public void ImageRow_anchors_to_its_step_and_splits_thinking()
+        {
+            var turn = new ChatTurn
+            {
+                User = new ChatMessage("user", "问"),
+                Assistant = new ChatMessage("assistant", "答")
+            };
+            turn.Phases.Add((1, 0, "第 1 步思考", ""));
+            turn.Phases.Add((2, 0, "第 2 步思考", "答"));
+            turn.ImageRows =
+            [
+                new ChatImageRow { Paths = ["a.png"], Step = 1 },
+                new ChatImageRow { Paths = ["b.png"] }
+            ];
+            var book = new ChatTurnBook();
+            book.AddTurn(turn);
+            using var flow = new ChatFlowControl();
+
+            flow.Bind(book);
+
+            var items = ((IList)typeof(ChatFlowControl)
+                .GetField("items", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(flow)!).Cast<ChatFlowItem>().ToList();
+            int first = items.FindIndex(i => ReferenceEquals(i.Turn, turn) && i.Phase == 0);
+            int second = items.FindIndex(i => ReferenceEquals(i.Turn, turn) && i.Phase == 1);
+            int anchored = items.FindIndex(i => i.Kind == ChatFlowItemKind.Picture && i.ImageRow?.Paths?.Contains("a.png") == true);
+            int loose = items.FindIndex(i => i.Kind == ChatFlowItemKind.Picture && i.ImageRow?.Paths?.Contains("b.png") == true);
+            Assert.True(first >= 0 && second >= 0 && anchored >= 0 && loose >= 0, "缺条目");
+            Assert.True(anchored > first && anchored < second, "带步号的图片行应插在第 1 步分段之后、第 2 步思考之前");
+            Assert.True(loose > second, "无步号的图片行应排在整轮答复之后");
+        }
+
         /// <summary>按轮显示（StepSpan=0）的分段也带锚点 Step：宿主消息按步落到对应段后，且折叠头不标「第 N 步」。</summary>
         [StaFact]
         public void RoundPhasesWithStepAnchor_place_note_after_its_step_without_step_label()

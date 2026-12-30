@@ -46,6 +46,10 @@ namespace ChatFlow
         public int Cols { get; set; }
 
         public string Caption { get; set; } = "";
+
+        /// <summary>到达时这一轮已经开始的模型请求数（null = 不知道，例如旧记录）：
+        /// 界面据此把它插在对应那一步的分段之后，而不是堆在整轮答复末尾。</summary>
+        public int? Step { get; set; }
     }
 
     /// <summary>
@@ -263,7 +267,7 @@ namespace ChatFlow
         [JsonIgnore]
         public bool HasThinking => !string.IsNullOrEmpty(ReasoningText) || !string.IsNullOrEmpty(ToolTraceText);
 
-        /// <summary>正文区的图片行（按顺序排在助手正文之后）。</summary>
+        /// <summary>正文区的图片行（按步锚点穿插在分段之间，无步锚点时排在助手正文之后）。</summary>
         [JsonIgnore]
         public List<ChatImageRow> ImageRows { get; set; } = [];
 

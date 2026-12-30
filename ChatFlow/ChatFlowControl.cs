@@ -1015,39 +1015,43 @@ namespace ChatFlow
             };
         }
 
-        /// <summary>每条宿主消息该排在哪个分段之后：-1 = 整轮末尾（无步号 / 旧记录），-2 = 所有分段之前（开轮就插进来的），
-        /// 其余 = 该分段下标。判据是消息插入时这一轮已经开始的模型请求数 <see cref="ChatNote.Step"/>：
+        /// <summary>每条宿主消息 / 图片行该排在哪个分段之后：-1 = 整轮末尾（无步号 / 旧记录），-2 = 所有分段之前（开轮就插进来的），
+        /// 其余 = 该分段下标。判据是插入时这一轮已经开始的模型请求数 <see cref="ChatNote.Step"/>：
         /// 排在「起点不晚于它的最后那一段」之后（那一刻已经有内容的分段都算在它前面）。</summary>
         internal static int[] NoteAnchors(ChatTurn turn)
         {
             var notes = turn?.Notes;
             if (notes == null || notes.Count == 0) return [];
             var phases = turn?.Phases ?? [];
+            return notes.Select(n => PhaseAnchorOf(phases, n?.Step)).ToArray();
+        }
+
+        /// <summary>图片行按各自步锚点落到对应分段之后；无步号 / 旧记录排在整轮末尾。</summary>
+        internal static int[] ImageRowAnchors(ChatTurn turn)
+        {
+            var rows = turn?.ImageRows;
+            if (rows == null || rows.Count == 0) return [];
+            var phases = turn?.Phases ?? [];
+            return rows.Select(r => PhaseAnchorOf(phases, r?.Step)).ToArray();
+        }
+
+        private static int PhaseAnchorOf(IReadOnlyList<(int Step, int StepSpan, string Thinking, string Answer)> phases, int? step)
+        {
             // 至少有一个分段带真实步号才按步锚定：旧记录/纯推理轮全为 0，只能放整轮末尾。
             // 按轮分段现在也携带锚点步号（StepSpan=0 仅表示界面不标步号），因此同样能命中这里。
             bool hasAnchor = false;
             for (int p = 0; p < phases.Count; p++)
                 if (phases[p].Step > 0) { hasAnchor = true; break; }
-            var result = new int[notes.Count];
-            for (int i = 0; i < notes.Count; i++)
+            // 带步锚点的内容落在对应步之后；只有没有步号或旧记录才放整轮末尾
+            if (step is not { } s || !hasAnchor) return -1;
+            int phaseIdx = -2;   // 第 0 步（还没发过请求）就插进来的：排在最前面
+            for (int p = 0; p < phases.Count; p++)
             {
-                var note = notes[i];
-                // 带步锚点的宿主消息（含上下文压缩摘要）落在对应步之后；只有没有步号或旧记录才放整轮末尾
-                if (note == null || note.Step is not { } step || !hasAnchor)
-                {
-                    result[i] = -1;
-                    continue;
-                }
-                int phaseIdx = -2;   // 第 0 步（还没发过请求）就插进来的：排在最前面
-                for (int p = 0; p < phases.Count; p++)
-                {
-                    int start = phases[p].Step;
-                    if (start <= 0 || start > step) break;
-                    phaseIdx = p;
-                }
-                result[i] = phaseIdx;
+                int start = phases[p].Step;
+                if (start <= 0 || start > s) break;
+                phaseIdx = p;
             }
-            return result;
+            return phaseIdx;
         }
 
         private void RebuildItems()
@@ -1091,10 +1095,15 @@ namespace ChatFlow
                             // 回调全堆到整轮末尾会与发生顺序错位（用户不知它插在哪一步）。
                             int[] anchors = NoteAnchors(turn);
                             var notes = turn.Notes ?? [];
-                            // 开轮时（还一步都没走）就插进来的宿主消息排在第一段之前
+                            int[] pictureAnchors = ImageRowAnchors(turn);
+                            var pictures = turn.ImageRows ?? [];
+                            // 开轮时（还一步都没走）就插进来的宿主消息/图片行排在第一段之前
                             for (int n = 0; n < notes.Count; n++)
                                 if (anchors[n] == -2)
                                     items.Add(new ChatFlowItem(NoteTurn(turn, notes[n]), ChatFlowItemKind.User));
+                            for (int r = 0; r < pictures.Count; r++)
+                                if (pictureAnchors[r] == -2 && pictures[r]?.Paths?.Count > 0)
+                                    items.Add(new ChatFlowItem(turn, ChatFlowItemKind.Picture) { ImageRow = pictures[r] });
                             ChatFlowItem last = null;
                             for (int p = 0; p < turn.Phases.Count; p++)
                             {
@@ -1102,19 +1111,32 @@ namespace ChatFlow
                                 for (int n = 0; n < notes.Count; n++)
                                     if (anchors[n] == p)
                                         items.Add(new ChatFlowItem(NoteTurn(turn, notes[n]), ChatFlowItemKind.User));
+                                for (int r = 0; r < pictures.Count; r++)
+                                    if (pictureAnchors[r] == p && pictures[r]?.Paths?.Count > 0)
+                                    {
+                                        var picture = new ChatFlowItem(turn, ChatFlowItemKind.Picture) { ImageRow = pictures[r] };
+                                        items.Add(picture);
+                                        last = picture;
+                                    }
                             }
                             if (last != null) lastMessage = last;
                         }
                         else lastMessage = AddAssistantPiece(turn, -1) ?? lastMessage;
                     }
+                    // 旧数据/无步锚点的图片行仍排在整轮答复之后
                     if (turn.ImageRows != null)
                     {
-                        foreach (var imageRow in turn.ImageRows)
+                        int[] pictureAnchors = turn.Phases.Count > 0 ? ImageRowAnchors(turn) : null;
+                        for (int r = 0; r < turn.ImageRows.Count; r++)
                         {
-                            if (imageRow?.Paths == null || imageRow.Paths.Count == 0) continue;
-                            var picture = new ChatFlowItem(turn, ChatFlowItemKind.Picture) { ImageRow = imageRow };
-                            items.Add(picture);
-                            lastMessage = picture;
+                            var imageRow = turn.ImageRows[r];
+                            if ((pictureAnchors == null || pictureAnchors[r] == -1)
+                                && imageRow?.Paths != null && imageRow.Paths.Count > 0)
+                            {
+                                var picture = new ChatFlowItem(turn, ChatFlowItemKind.Picture) { ImageRow = imageRow };
+                                items.Add(picture);
+                                lastMessage = picture;
+                            }
                         }
                     }
                     if (lastMessage != null) lastMessage.IsPairEnd = true;
@@ -2170,6 +2192,10 @@ namespace ChatFlow
         private void Row_ThinkingToggled(ChatFlowItem item)
         {
             if (item.Turn != null) thinkingTouched.Add((item.Turn, item.Phase));
+            // 点折叠头展开时内容向下长：末尾一屏若处于跟随状态，UpdateScrollbarCore 会把视口
+            // 推到新末尾、把刚点的折叠头顶到屏幕顶部。退出跟随让 RebuildItems 钉住当前视口顶部，
+            // 所有折叠头（含最底部那一个）统一「向下展开、不动滚动条」。
+            autoScrollToEnd = false;
             item.ToggleThinking();
             DataSource?.RaiseChanged(); // → TurnChanged → RebuildItems 全量重排
         }

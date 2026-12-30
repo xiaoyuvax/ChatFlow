@@ -60,6 +60,63 @@ namespace ChatFlow.Tests
         }
 
         [StaFact]
+        public void ExpandBottomThinkingHeader_DoesNotMoveScrollbar()
+        {
+            using var flow = new ChatFlowControl
+            {
+                Size = new Size(900, 400),
+                ChatFont = new Font("Microsoft YaHei UI", 9F)
+            };
+            using var host = new Form { Size = new Size(940, 440) };
+            host.Controls.Add(flow);
+            flow.Dock = DockStyle.Fill;
+            host.Show();
+            try
+            {
+                var longThinking = string.Join("\n",
+                    Enumerable.Range(0, 160).Select(i => $"→ tool_{i}：这行工具过程足够长，展开后会撑高好几屏。"));
+                var book = new ChatTurnBook();
+                for (int i = 0; i < 6; i++)
+                {
+                    var turn = new ChatTurn
+                    {
+                        User = new ChatMessage("user", $"问题 {i}"),
+                        Assistant = new ChatMessage("assistant", $"回答 {i}"),
+                        TimelineText = i == 5 ? longThinking : $"→ read_file({i}.txt) · 1s"
+                    };
+                    book.AddTurn(turn);
+                }
+                flow.Bind(book);
+                Application.DoEvents();
+                flow.CollapseAllThinking();
+                Application.DoEvents();
+                flow.ScrollToEnd();
+                Application.DoEvents();
+
+                var vbar = (VScrollBar)Field(flow, "vbar");
+                Assert.True(vbar.Visible);
+                int before = vbar.Value;
+                var items = ((System.Collections.IEnumerable)Field(flow, "items")!).Cast<ChatFlowItem>();
+                var last = items.Last(i =>
+                    i.Kind == ChatFlowItemKind.Assistant && ReferenceEquals(i.Turn, book.Turns.Last()));
+                Assert.False(last.ThinkingExpanded);
+
+                var toggle = typeof(ChatFlowControl).GetMethod("Row_ThinkingToggled",
+                    BindingFlags.Instance | BindingFlags.NonPublic)!;
+                toggle.Invoke(flow, [last]);
+                Application.DoEvents();
+
+                Assert.True(last.ThinkingExpanded);
+                Assert.Equal(before, vbar.Value);   // 折叠头展开不应带动滚动条
+            }
+            finally
+            {
+                host.Hide();
+                host.Dispose();
+            }
+        }
+
+        [StaFact]
         public void ScrollToTop_LeavesEndAndHidesTopButton()
         {
             using var flow = new ChatFlowControl
